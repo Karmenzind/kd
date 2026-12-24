@@ -143,7 +143,7 @@ func routeDataRequests(t *testing.T, handler http.HandlerFunc) {
 }
 
 func TestCronUpdateDataZip(t *testing.T) {
-	for _, outcome := range []string{"success", "retry download", "download failure", "invalid zip", "empty zip", "directory only zip"} {
+	for _, outcome := range []string{"success", "retry download", "download failure", "invalid zip", "empty zip", "directory only zip", "not a database", "no en table"} {
 		t.Run(outcome, func(t *testing.T) {
 			dbPath := useCronCache(t)
 			original, err := os.ReadFile(dbPath)
@@ -159,7 +159,7 @@ func TestCronUpdateDataZip(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, execErr := db.Exec("CREATE TABLE replacement (value TEXT); INSERT INTO replacement VALUES ('downloaded')")
+				_, execErr := db.Exec("CREATE TABLE en (query text PRIMARY KEY, detail text, update_time datetime); CREATE TABLE replacement (value TEXT); INSERT INTO replacement VALUES ('downloaded')")
 				closeErr := db.Close()
 				if err := errors.Join(execErr, closeErr); err != nil {
 					t.Fatal(err)
@@ -171,6 +171,24 @@ func TestCronUpdateDataZip(t *testing.T) {
 				writeTestZIP(t, zipPath, []zipEntry{{name: "data", dir: true}, {name: "data/db", body: string(replacement)}})
 			case "empty zip":
 				writeTestZIP(t, zipPath, nil)
+			case "not a database":
+				// A valid archive whose file is not SQLite (#22).
+				writeTestZIP(t, zipPath, []zipEntry{{name: "kd_data.db", body: "<html>not found</html>"}})
+			case "no en table":
+				otherPath := filepath.Join(t.TempDir(), "other.db")
+				db, err := sql.Open("sqlite", otherPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, execErr := db.Exec("CREATE TABLE other (value TEXT)")
+				if err := errors.Join(execErr, db.Close()); err != nil {
+					t.Fatal(err)
+				}
+				other, err := os.ReadFile(otherPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeTestZIP(t, zipPath, []zipEntry{{name: "kd_data.db", body: string(other)}})
 			case "directory only zip":
 				writeTestZIP(t, zipPath, []zipEntry{{name: "data", dir: true}})
 			default:
@@ -262,9 +280,39 @@ func TestCronUpdateDataZip(t *testing.T) {
 					if _, err := os.Stat(filepath.Join(cache.CACHE_ROOT_PATH, "kd_data.zip")); !errors.Is(err, os.ErrNotExist) {
 						t.Fatalf("invalid archive was not removed: %v", err)
 					}
+					if _, err := os.Stat(dbPath + ".temp"); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("extracted file was not removed: %v", err)
+					}
 				}
 			}
 		})
+	}
+}
+
+// When the new database cannot be moved into place, the old one is put back
+// and stays usable (#22).
+func TestApplyTempDBRestoresBackup(t *testing.T) {
+	dbPath := useCronCache(t)
+	original, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = applyTempDB(dbPath, dbPath+".missing")
+	// On Windows applyTempDB reopens the database after a failure.
+	t.Cleanup(func() { cache.LiteDB.Close() })
+	if err == nil {
+		t.Fatal("applyTempDB() with a missing temp file succeeded")
+	}
+	body, err := os.ReadFile(dbPath)
+	if err != nil || string(body) != string(original) {
+		t.Fatalf("database not restored: %v", err)
+	}
+	if backups, _ := filepath.Glob(dbPath + ".backup.*"); len(backups) != 0 {
+		t.Fatalf("backup left behind: %v", backups)
+	}
+	var value string
+	if err := cache.LiteDB.QueryRow("SELECT value FROM meta WHERE key='test_marker'").Scan(&value); err != nil || value != "original" {
+		t.Fatalf("restored database not usable: value=%q err=%v", value, err)
 	}
 }
 

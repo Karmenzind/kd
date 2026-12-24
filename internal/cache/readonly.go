@@ -3,6 +3,8 @@ package cache
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,4 +109,40 @@ func readOnlyDSN(path string) string {
 		escaped = "/" + escaped
 	}
 	return "file://" + escaped + "?mode=ro&_pragma=busy_timeout(100)&_pragma=query_only(1)"
+}
+
+// sqliteHeader starts every SQLite database file.
+const sqliteHeader = "SQLite format 3\x00"
+
+// ValidateDB checks that the file at path is an intact kd database before it
+// replaces the current one: an SQLite file that passes quick_check and holds
+// the en table. It opens the file read-only and never changes it.
+func ValidateDB(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	header := make([]byte, len(sqliteHeader))
+	_, err = io.ReadFull(f, header)
+	f.Close()
+	if err != nil || string(header) != sqliteHeader {
+		return fmt.Errorf("%s is not an SQLite database", path)
+	}
+	db := openReadOnly(path)
+	if db == nil {
+		return fmt.Errorf("failed to open %s", path)
+	}
+	defer db.Close()
+	var result string
+	if err := db.QueryRow("PRAGMA quick_check").Scan(&result); err != nil {
+		return fmt.Errorf("quick_check of %s: %w", path, err)
+	}
+	if result != "ok" {
+		return fmt.Errorf("quick_check of %s: %s", path, result)
+	}
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'en'").Scan(&n); err != nil || n != 1 {
+		return fmt.Errorf("%s has no en table", path)
+	}
+	return nil
 }

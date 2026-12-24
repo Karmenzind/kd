@@ -83,7 +83,7 @@ Package initialization computes user-level runtime paths, and CLI startup (`runC
 ### Cache and persisted data
 
 - SQLite is a local optimization layer, not the source of truth. A missing or corrupt cache, or a recoverable database failure, should degrade to online lookup instead of preventing it.
-- Downloaded data ZIPs are also optional cache inputs. Download or decompression failures must leave the current database untouched and must not stop the daemon or block online queries.
+- Downloaded data ZIPs are also optional cache inputs. Download or decompression failures must leave the current database untouched and must not stop the daemon or block online queries. The extracted file replaces the database only after `cache.ValidateDB` accepts it (SQLite header, `quick_check`, an `en` table), and `applyTempDB` puts the old database back if the replacement fails.
 - TTS audio uses opaque hashed filenames and atomic downloads. Its opportunistic cleanup runs at most once per 24 hours when TTS is used, respects `audio_cache_max_size_mb` (default 2048 MiB), and treats zero as no persistent audio cache; cleanup failures must not block playback.
 - Keep long-text JSON cache updates serialized within the process and replace the cache file atomically. Do not reintroduce asynchronous truncate-and-rewrite behavior that lets readers observe partial files.
 - Keep the schema simple. Do not add tables, indexes, or persistent metadata without a measured or otherwise explicit benefit.

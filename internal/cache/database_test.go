@@ -453,3 +453,51 @@ func TestDefinitions(t *testing.T) {
 		t.Fatalf("Definitions() created %s: %v", missing, err)
 	}
 }
+
+func TestValidateDB(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good.db")
+	db, err := initDBAtPath(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if err := ValidateDB(good); err != nil {
+		t.Fatalf("ValidateDB(good) = %v", err)
+	}
+
+	noEN := filepath.Join(dir, "other.db")
+	other, err := sql.Open(sqliteDriverName, noEN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, execErr := other.Exec("CREATE TABLE other (value TEXT)")
+	if err := errors.Join(execErr, other.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	body, err := os.ReadFile(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncated := filepath.Join(dir, "truncated.db")
+	html := filepath.Join(dir, "page.db")
+	short := filepath.Join(dir, "short.db")
+	for path, content := range map[string][]byte{
+		truncated: body[:len(body)/2],
+		html:      []byte("<html>404</html>"),
+		short:     []byte("SQL"),
+	} {
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{noEN, truncated, html, short, filepath.Join(dir, "missing.db")} {
+		if err := ValidateDB(path); err == nil {
+			t.Errorf("ValidateDB(%s) = nil, want an error", filepath.Base(path))
+		}
+	}
+	if body2, _ := os.ReadFile(good); string(body2) != string(body) {
+		t.Fatal("ValidateDB changed the database")
+	}
+}

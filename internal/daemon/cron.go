@@ -166,11 +166,11 @@ func cronUpdateDataZip(ctx context.Context, shutdown func()) {
 
 		if mb < 50 {
 			if pkg.IsPathExists(zipPath) {
-				// TODO checksum
+				// Reuse it: decompressing checks the archive's CRCs, and
+				// ValidateDB checks the database, before anything is replaced.
+				// A bad one is removed, so the next round downloads again.
 				zap.S().Infof("Found zip file: %s", zipPath)
-				if checksumZIP(zipPath) {
-					need2Dl = false
-				}
+				need2Dl = false
 			} else {
 				need2Dl = true
 				zap.S().Infof("Zip file not found. Will download later.")
@@ -187,16 +187,16 @@ func cronUpdateDataZip(ctx context.Context, shutdown func()) {
 				continue
 			}
 		}
-		if err = decompressDBZip(tempDBPath, zipPath); err != nil {
+		if err = decompressDBZip(tempDBPath, zipPath); err == nil {
+			zap.S().Infof("Decompressed DB zip file -> %s", tempDBPath)
+			err = cache.ValidateDB(tempDBPath)
+		}
+		if err != nil {
+			// The current database stays untouched.
 			zap.S().Warnf("Failed: %s. Current invalid file will be removed.", err)
-			if errDel := os.Remove(zipPath); errDel != nil {
-				zap.S().Warnf("Failed to remove invalid archive: %s", errDel)
-			} else {
-				zap.S().Infof("Removed invalid zip file")
-			}
+			removeInvalidDownload(zipPath, tempDBPath)
 			continue
 		}
-		zap.S().Infof("Decompressed DB zip file -> %s", tempDBPath)
 
 		err = applyTempDB(dbPath, tempDBPath)
 		if err != nil {
@@ -217,18 +217,27 @@ func cronUpdateDataZip(ctx context.Context, shutdown func()) {
 	}
 }
 
-func checksumZIP(zipPath string) bool {
-	return true
+// removeInvalidDownload removes an archive, and what was extracted from it,
+// that cannot replace the database.
+func removeInvalidDownload(zipPath, tempDBPath string) {
+	if err := os.Remove(zipPath); err != nil && !os.IsNotExist(err) {
+		zap.S().Warnf("Failed to remove invalid archive: %s", err)
+	} else {
+		zap.S().Infof("Removed invalid zip file")
+	}
+	if err := os.Remove(tempDBPath); err != nil && !os.IsNotExist(err) {
+		zap.S().Warnf("Failed to remove %s: %s", tempDBPath, err)
+	}
 }
 
-// download and checksum
 func downloadDataZip(url string, savePath string) (err error) {
 	zap.S().Debugf("Start downloading %s", url)
 	err = pkg.DownloadFile(savePath, url)
 	if err != nil {
 		zap.S().Warnf("Failed to download %s: %v", url, err)
+		return
 	}
-	zap.S().Info("Downloaded %s: %s", url)
+	zap.S().Infof("Downloaded %s -> %s", url, savePath)
 	return
 }
 
@@ -271,12 +280,22 @@ func decompressDBZip(tempDBPath, zipPath string) (err error) {
 	return
 }
 
+// applyTempDB replaces the database with the validated one at tempDBPath and
+// keeps the old one as a backup. On failure the old database is back in place.
 // XXX 目前直接替换，后续可能需要插入的方式
-func applyTempDB(dbPath, tempDBPath string) error {
-	var err error
+func applyTempDB(dbPath, tempDBPath string) (err error) {
 	now := time.Now()
 	if runtime.GOOS == "windows" {
+		// Windows cannot rename an open file. Reopen the database if the
+		// replacement fails, so the daemon keeps serving the old one.
 		cache.LiteDB.Close()
+		defer func() {
+			if err != nil {
+				if errOpen := cache.InitDB(); errOpen != nil {
+					zap.S().Errorf("Failed to reopen %s: %s", dbPath, errOpen)
+				}
+			}
+		}()
 		zap.S().Info("Waiting for 3 sec...")
 		time.Sleep(3 * time.Second)
 	}
@@ -288,12 +307,15 @@ func applyTempDB(dbPath, tempDBPath string) error {
 	}
 	zap.S().Info("Backup old dbfile -> ", backupPath)
 	err = os.Rename(tempDBPath, dbPath)
-	zap.S().Infof("Move %s -> %s", tempDBPath, dbPath)
 	if err != nil {
 		zap.S().Errorf("Failed to apply %s: %s", tempDBPath, err)
+		if errBack := os.Rename(backupPath, dbPath); errBack != nil {
+			zap.S().Errorf("Failed to restore %s from %s: %s", dbPath, backupPath, errBack)
+		}
 		return err
 	}
-	return err
+	zap.S().Infof("Move %s -> %s", tempDBPath, dbPath)
+	return nil
 }
 
 // cronSanitizeCache 清洗词库中残留的未规整文本。任务由meta表中的版本号把关，
