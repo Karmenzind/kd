@@ -411,3 +411,45 @@ func TestParseDatabaseTimeRejectsUnsupportedValues(t *testing.T) {
 		t.Fatal("parseDatabaseTime(garbage) returned nil error")
 	}
 }
+
+func TestDefinitions(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dir with # and %")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dir, "cache.db")
+	db, err := initDBAtPath(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalDB := LiteDB
+	LiteDB = db
+	t.Cleanup(func() { LiteDB = originalDB })
+	save := func(query string, para []string) {
+		t.Helper()
+		r := &model.Result{BaseResult: &model.BaseResult{Query: query, Found: true, IsEN: true}, Paraphrase: para}
+		if err := UpdateQueryCache(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("zone", []string{" n. 地带；区域 ", "vt. 划分"})
+	save("blank", nil)
+	if err := saveCachedRow("broken", true, []byte("not zlib")); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	LiteDB = originalDB
+
+	got := Definitions(dbPath, []string{"zone", "blank", "broken", "missing"})
+	if want := map[string]string{"zone": "n. 地带；区域"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Definitions() = %q, want %q", got, want)
+	}
+
+	missing := filepath.Join(t.TempDir(), "none.db")
+	if got := Definitions(missing, []string{"zone"}); len(got) != 0 {
+		t.Fatalf("Definitions() of a missing database = %q", got)
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Definitions() created %s: %v", missing, err)
+	}
+}

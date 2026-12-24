@@ -57,6 +57,8 @@ type Config struct {
 	FreqAlert           bool   `toml:"freq_alert" default:"false"`
 	Brief               bool   `toml:"brief" default:"false"`
 	AudioCacheMaxSizeMB uint64 `toml:"audio_cache_max_size_mb" default:"2048"`
+	// CompletionLimit 一次Tab补全最多给出的候选数。
+	CompletionLimit uint64 `toml:"completion_limit" default:"12"`
 
 	// SplitCamelcaseAndSnakecase 查询英文标识符时先按驼峰/下划线拆词再翻译（偏编程场景）。
 	SplitCamelcaseAndSnakecase bool `toml:"split_camelcase_and_snakecase" default:"false"`
@@ -74,6 +76,9 @@ func (c *Config) CheckAndApply() (err error) {
 	const maxAudioCacheSizeMB = uint64(^uint64(0)>>1) / (1 << 20)
 	if c.AudioCacheMaxSizeMB > maxAudioCacheSizeMB {
 		return fmt.Errorf("[audio_cache_max_size_mb] 音频缓存上限过大：%d", c.AudioCacheMaxSizeMB)
+	}
+	if c.CompletionLimit == 0 {
+		return errors.New("[completion_limit] 补全条数上限至少为1")
 	}
 	if c.HTTPProxy != "" {
 		proxyRegex := `^(https?:\/\/)(?:[\w\-\.]+(?::[\w\-\.]*)?@)?(?:\d{1,3}(?:\.\d{1,3}){3}|\[[^\]]+\]|[a-zA-Z0-9\-\.]+):\d{1,5}$`
@@ -199,6 +204,26 @@ func applyPlatformDefaults(c *Config) {
 			c.Paging = false
 		}
 	}
+}
+
+// DefaultCompletionLimit is completion_limit when the config sets none.
+const DefaultCompletionLimit = 12
+
+// CompletionLimit reads completion_limit alone from the config file, for shell
+// completion, which runs on every Tab and so skips InitConfig. A missing,
+// unreadable or invalid value gives DefaultCompletionLimit.
+func CompletionLimit() int {
+	return completionLimitAt(getConfigPath())
+}
+
+func completionLimitAt(path string) int {
+	var c struct {
+		CompletionLimit int64 `toml:"completion_limit"`
+	}
+	if _, err := toml.DecodeFile(path, &c); err != nil || c.CompletionLimit < 1 {
+		return DefaultCompletionLimit
+	}
+	return int(min(c.CompletionLimit, 1<<20))
 }
 
 func InitConfig() error {

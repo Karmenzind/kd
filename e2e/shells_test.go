@@ -75,6 +75,11 @@ var tabCases = []struct {
 	{"kd --completion ", []string{"bash", "zsh", "fish", "pwsh"}},
 	{"kd --theme wudao --j", []string{"--json"}},
 	{"kd hello -", nil},
+	// Query words: whole words once few match, fragments before that.
+	{"kd zon", []string{"zone", "zones"}},
+	{"kd acros", []string{"across"}},
+	{"kd -b zon", []string{"zone", "zones"}},
+	{"kd acco", []string{"account", "accord", "accomp", "accommodat"}},
 }
 
 type kdCase struct {
@@ -239,7 +244,7 @@ func (r *kdRun) runTabCompletion(t *testing.T, sh *shell, out *reporter) {
 		out.printf("  跳过          按 Tab 补全：%s\n", skipped)
 		return
 	}
-	out.caseResult("按 Tab 补全参数、主题名和 shell 名", "kd --completion "+sh.name+" 加载后按 Tab", passed, failure, time.Since(started))
+	out.caseResult("按 Tab 补全参数、主题名、shell 名和查询词", "kd --completion "+sh.name+" 加载后按 Tab", passed, failure, time.Since(started))
 	for _, c := range tabCases {
 		out.printf("                 %-22s ⇥ %s\n", c.line, got[c.line])
 	}
@@ -513,19 +518,16 @@ func lookPath(name string) string {
 }
 
 // bashTab fills COMP_WORDS the way bash does and calls the completion
-// function. urfave/cli's bash script needs bash-completion (or the copy of
-// its helpers that Git for Windows ships with git-completion.bash).
+// function. kd's bash script uses bash-completion's helpers when they are
+// loaded (Git for Windows ships a copy in git-completion.bash) and bash's own
+// COMP_WORDS otherwise; the test loads them where they are installed.
 func bashTab(sh *shell, lines []string) string {
 	var b strings.Builder
-	b.WriteString(`if ! type _comp_initialize >/dev/null 2>&1 && ! type _get_comp_words_by_ref >/dev/null 2>&1; then
-  for f in /usr/share/bash-completion/bash_completion /opt/homebrew/etc/profile.d/bash_completion.sh /usr/local/etc/profile.d/bash_completion.sh /mingw64/share/git/completion/git-completion.bash; do
-    [ -f "$f" ] && . "$f"
-  done
-fi
-if ! type _comp_initialize >/dev/null 2>&1 && ! type _get_comp_words_by_ref >/dev/null 2>&1; then
-  echo "SKIP: bash-completion is not installed"
-  exit 0
-fi
+	b.WriteString(`for f in /usr/share/bash-completion/bash_completion /opt/homebrew/etc/profile.d/bash_completion.sh /usr/local/etc/profile.d/bash_completion.sh /mingw64/share/git/completion/git-completion.bash; do
+  if ! type _comp_initialize >/dev/null 2>&1 && ! type _get_comp_words_by_ref >/dev/null 2>&1 && [ -f "$f" ]; then
+    . "$f"
+  fi
+done
 source <(kd --completion bash)
 tab() {
   local line="$1"

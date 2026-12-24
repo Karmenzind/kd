@@ -34,6 +34,10 @@ func TestConfigCompatibility(t *testing.T) {
 			if err := json.Unmarshal(golden, &want); err != nil {
 				t.Fatal(err)
 			}
+			// Options added after configor have their defaults.
+			if want.CompletionLimit == 0 {
+				want.CompletionLimit = DefaultCompletionLimit
+			}
 			CONFIG_PATH = filepath.Join(t.TempDir(), "kd.toml")
 			if err := os.WriteFile(CONFIG_PATH, content, 0o600); err != nil {
 				t.Fatal(err)

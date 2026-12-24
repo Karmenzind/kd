@@ -81,7 +81,7 @@ func TestCheckAndApplyLogToStreamFlag(t *testing.T) {
 	t.Cleanup(func() { os.Args = originalArgs })
 
 	os.Args = []string{"kd", "--log-to-stream"}
-	cfg := Config{}
+	cfg := Config{CompletionLimit: DefaultCompletionLimit}
 	if err := cfg.CheckAndApply(); err != nil {
 		t.Fatalf("CheckAndApply() error = %v", err)
 	}

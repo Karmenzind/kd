@@ -6,17 +6,33 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/Karmenzind/kd/config"
+	"github.com/Karmenzind/kd/internal/cache"
+	"github.com/Karmenzind/kd/internal/complete"
+	"github.com/Karmenzind/kd/internal/run"
 	d "github.com/Karmenzind/kd/pkg/decorate"
 	"github.com/urfave/cli/v3"
 )
 
-// Shell completion uses urfave/cli's built-in support: the completion
-// scripts call kd with completionRequestFlag appended, and completeRoot
-// prints the candidates. Only flags and flag values are completed for now;
-// completing query words is left for later.
+// Shell completion uses urfave/cli's completion request: kd's completion
+// scripts call kd with the words before the cursor, the word being typed
+// (empty when none) and completionRequestFlag, and completeRoot prints one
+// candidate per line as "token" or "token:description".
+//
+// Besides flags and flag values, it completes query words (internal/complete)
+// from the word list, the query history and the words of the local cache that
+// start with the typed word.
+// A whole word's description is its definition from the local cache, when
+// the cache has it. A fragment, which stands for several words, has a
+// description that starts with fragmentMark; the scripts drop the mark and
+// add no space after a fragment, so the user can go on typing or press Tab
+// again. Scripts of older kd versions do not send the
+// word being typed unless it starts with "-"; for them completeRoot still
+// completes flags and flag values, and offers no query words.
 
 // completionCommandName names the hidden urfave/cli command that prints the
 // completion scripts. Its default name, "completion", is an English word that
@@ -27,21 +43,43 @@ const completionCommandName = "_completion"
 
 const completionRequestFlag = "--generate-shell-completion"
 
+// fragmentMark starts the description of a fragment candidate. Definitions and
+// flag usage never start with it.
+const fragmentMark = "+"
+
+// definitionWidth is how many characters of a definition completion shows.
+const definitionWidth = 40
+
 var completionShells = []string{"bash", "zsh", "fish", "pwsh"}
 
-// The pwsh script shipped with urfave/cli only works when saved as kd.ps1 and
-// sends the partly typed word along, so kd ships its own that makes the same
-// request as the bash, zsh and fish scripts.
-//
-//go:embed completion.ps1
-var pwshCompletionScript string
+// kd ships its own scripts instead of urfave/cli's, which send the word being
+// typed only when it starts with "-", sort the candidates and add a space
+// after every one of them.
+var (
+	//go:embed completion.bash
+	bashCompletionScript string
+	//go:embed completion.zsh
+	zshCompletionScript string
+	//go:embed completion.fish
+	fishCompletionScript string
+	//go:embed completion.ps1
+	pwshCompletionScript string
+)
 
-// configureCompletionCommand replaces urfave/cli's pwsh script with kd's.
+// configureCompletionCommand replaces urfave/cli's scripts with kd's.
 func configureCompletionCommand(c *cli.Command) {
-	if pwsh := c.Command("pwsh"); pwsh != nil {
-		pwsh.Action = func(_ context.Context, cmd *cli.Command) error {
-			_, err := io.WriteString(cmd.Root().Writer, pwshCompletionScript)
-			return err
+	scripts := map[string]string{
+		"bash": bashCompletionScript,
+		"zsh":  zshCompletionScript,
+		"fish": fishCompletionScript,
+		"pwsh": pwshCompletionScript,
+	}
+	for shell, script := range scripts {
+		if sub := c.Command(shell); sub != nil {
+			sub.Action = func(_ context.Context, cmd *cli.Command) error {
+				_, err := io.WriteString(cmd.Root().Writer, script)
+				return err
+			}
 		}
 	}
 }
@@ -59,6 +97,13 @@ func flagCompletion(ctx context.Context, cmd *cli.Command, shell string) error {
 	return script.Action(ctx, script)
 }
 
+// isCompletionRequest reports whether args ask for completion candidates.
+// runCLI answers such requests without reading the config or opening the
+// cache, because the shell runs kd on every Tab.
+func isCompletionRequest(args []string) bool {
+	return len(args) > 1 && args[len(args)-1] == completionRequestFlag
+}
+
 // completionValues returns the candidates for a flag that takes a value, or
 // nil when token is not such a flag.
 func completionValues(token string) []string {
@@ -74,34 +119,133 @@ func completionValues(token string) []string {
 	return nil
 }
 
-// completeRoot prints completion candidates for the words before the cursor.
-// The scripts pass the word being typed only when it starts with "-"; for
-// anything else they filter the candidates by that word themselves.
+// completionHistory returns how often each word was looked up. Tests replace
+// it so they do not read the user's cache.
+var completionHistory = func() map[string]int {
+	return complete.History(run.CACHE_STAT_DIR_PATH, filepath.Join(run.CACHE_ROOT_PATH, "online_not_found"))
+}
+
+// completionDefinitions returns the cached definitions of words. Tests replace
+// it so they do not read the user's cache.
+var completionDefinitions = func(words []string) map[string]string {
+	return cache.Definitions(filepath.Join(run.CACHE_ROOT_PATH, cache.DB_FILENAME), words)
+}
+
+// completionLimit returns completion_limit from the config file. Tests replace
+// it so they do not read the user's config.
+var completionLimit = config.CompletionLimit
+
+// completionCachedWords returns the words of the local cache that start with
+// prefix, queried as the user presses Tab. Tests replace it so they do not
+// read the user's cache.
+var completionCachedWords = func(prefix string) []string {
+	return cache.Words(filepath.Join(run.CACHE_ROOT_PATH, cache.DB_FILENAME), prefix)
+}
+
+// shortDefinition fits a definition on one line of a completion menu.
+func shortDefinition(s string) string {
+	s = strings.TrimLeft(strings.Join(strings.Fields(s), " "), fragmentMark)
+	if r := []rune(s); len(r) > definitionWidth {
+		s = string(r[:definitionWidth-1]) + "…"
+	}
+	return s
+}
+
+// completeRoot prints completion candidates for the word being typed, the
+// last of the words the script sent.
 func completeRoot(ctx context.Context, cmd *cli.Command) {
 	tokens := completionTokens(os.Args)
-	for i := 0; i < len(tokens); i++ {
-		if !strings.HasPrefix(tokens[i], "-") {
-			// The first query word ends flag parsing (StopOnNthArg), so
-			// nothing after it is a flag.
-			return
-		}
-		if completionValues(tokens[i]) != nil {
-			i++ // skip the flag's value
-		}
-	}
 	if len(tokens) == 0 {
 		return
 	}
+	out := cmd.Root().Writer
 	last := tokens[len(tokens)-1]
-	if values := completionValues(last); values != nil {
-		for _, v := range values {
-			fmt.Fprintln(cmd.Root().Writer, v)
+	inQuery := false // whether a query word comes before the last word
+	afterValueFlag := false
+	for i := 0; i < len(tokens)-1; i++ {
+		if !strings.HasPrefix(tokens[i], "-") {
+			// The first query word ends flag parsing (StopOnNthArg), so
+			// nothing after it is a flag.
+			inQuery = true
+			break
 		}
+		if completionValues(tokens[i]) != nil {
+			if i == len(tokens)-2 {
+				afterValueFlag = true
+			}
+			i++ // skip the flag's value
+		}
+	}
+	switch {
+	case inQuery && strings.HasPrefix(last, "-"):
 		return
-	}
-	if strings.HasPrefix(last, "-") {
+	case !inQuery && afterValueFlag:
+		for _, v := range completionValues(tokens[len(tokens)-2]) {
+			if strings.HasPrefix(v, last) {
+				fmt.Fprintln(out, v)
+			}
+		}
+	case !inQuery && completionValues(last) != nil:
+		// A script of an older kd version sends a value flag without the
+		// empty word after it.
+		for _, v := range completionValues(last) {
+			fmt.Fprintln(out, v)
+		}
+	case strings.HasPrefix(last, "-"):
 		cli.DefaultCompleteWithFlags(ctx, cmd)
+	default:
+		var cached []string
+		if lower := strings.ToLower(last); complete.IsWord(lower) {
+			cached = completionCachedWords(lower)
+		}
+		candidates := complete.Candidates(last, completionHistory(), cached, completionLimit())
+		var words []string
+		for _, c := range candidates {
+			if !c.Fragment() {
+				words = append(words, strings.ToLower(c.Text))
+			}
+		}
+		defs := completionDefinitions(words)
+		for _, c := range candidates {
+			switch def := defs[strings.ToLower(c.Text)]; {
+			case c.Fragment():
+				fmt.Fprintf(out, "%s:%s%s\n", c.Text, fragmentMark, c.Description())
+			case def != "":
+				fmt.Fprintf(out, "%s:%s\n", c.Text, shortDefinition(def))
+			default:
+				fmt.Fprintln(out, c.Text)
+			}
+		}
 	}
+}
+
+// wordsChunk is how many words flagWords looks up and writes at a time, so
+// fzf can show the first ones before the cache has been read for all.
+const wordsChunk = 500
+
+// flagWords prints every word query completion knows of, most likely first,
+// for tools such as fzf: one word per line, followed by a tab and its cached
+// definition when the local cache has one.
+func flagWords(_ context.Context, cmd *cli.Command, _ bool) error {
+	words := complete.AllWords(completionHistory())
+	for start := 0; start < len(words); start += wordsChunk {
+		chunk := words[start:min(start+wordsChunk, len(words))]
+		defs := completionDefinitions(chunk)
+		var b strings.Builder
+		for _, w := range chunk {
+			b.WriteString(w)
+			if def := defs[w]; def != "" {
+				b.WriteByte('\t')
+				b.WriteString(shortDefinition(def))
+			}
+			b.WriteByte('\n')
+		}
+		if _, err := io.WriteString(cmd.Root().Writer, b.String()); err != nil {
+			// fzf closes the pipe once a word is picked: stop quietly.
+			return nil
+		}
+	}
+	return nil
 }
 
 // completionTokens returns the arguments between the program name and the

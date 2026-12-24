@@ -12,9 +12,10 @@ import (
 )
 
 // Desktop browser User-Agents sent with Youdao requests, copied verbatim from
-// https://deviceatlas.com/blog/list-of-user-agent-strings (17 Nov 2026).
+// https://deviceatlas.com/blog/list-of-user-agent-strings (17 Nov 2026; still
+// the latest version when checked on 2026.12.24).
 // Refresh when this date is more than a month old; see AGENTS.md.
-// last update 2026.11.22
+// last update 2026.12.24
 var userAgents = []string{
 	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",

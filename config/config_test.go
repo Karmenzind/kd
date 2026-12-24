@@ -61,22 +61,27 @@ func TestConfigValidation(t *testing.T) {
 	}{
 		{
 			name:    "invalid proxy",
-			config:  Config{HTTPProxy: "localhost:8080"},
+			config:  Config{CompletionLimit: 12, HTTPProxy: "localhost:8080"},
 			wantErr: true,
 		},
 		{
 			name:    "invalid log level",
-			config:  Config{Logging: LoggerConfig{Level: "verbose"}},
+			config:  Config{CompletionLimit: 12, Logging: LoggerConfig{Level: "verbose"}},
 			wantErr: true,
 		},
 		{
 			name:   "warning alias",
-			config: Config{Logging: LoggerConfig{Level: "WARNING"}},
+			config: Config{CompletionLimit: 12, Logging: LoggerConfig{Level: "WARNING"}},
 			level:  "warn",
 		},
 		{
+			name:    "zero completion limit",
+			config:  Config{},
+			wantErr: true,
+		},
+		{
 			name:    "audio cache limit overflow",
-			config:  Config{AudioCacheMaxSizeMB: ^uint64(0)},
+			config:  Config{CompletionLimit: 12, AudioCacheMaxSizeMB: ^uint64(0)},
 			wantErr: true,
 		},
 	}
@@ -98,7 +103,7 @@ func TestConfigValidation(t *testing.T) {
 // --generate-config runs after the user's file has been read into Cfg.
 func TestGenerateDefaultConfig(t *testing.T) {
 	originalCfg := Cfg
-	Cfg = Config{Theme: "wudao", Brief: true, AudioCacheMaxSizeMB: 1,
+	Cfg = Config{Theme: "wudao", Brief: true, CompletionLimit: 50, AudioCacheMaxSizeMB: 1,
 		Display: DisplayConfig{Title: true}, Logging: LoggerConfig{Level: "debug"}}
 	t.Cleanup(func() { Cfg = originalCfg })
 
@@ -111,7 +116,7 @@ func TestGenerateDefaultConfig(t *testing.T) {
 			t.Fatalf("generated config contains internal field %q:\n%s", unexpected, got)
 		}
 	}
-	for _, want := range []string{`theme = "temp"`, "brief = false",
+	for _, want := range []string{`theme = "temp"`, "brief = false", "completion_limit = 12",
 		"audio_cache_max_size_mb = 2048", "split_camelcase_and_snakecase = false",
 		"[logging]", `level = "warn"`, "rank = true"} {
 		if !strings.Contains(got, want) {
@@ -293,4 +298,34 @@ func TestDisplayConfig(t *testing.T) {
 			t.Fatalf("round-tripped Display = %+v, want %+v", Cfg.Display, partial)
 		}
 	})
+}
+
+func TestCompletionLimitAt(t *testing.T) {
+	dir := t.TempDir()
+	tests := []struct {
+		name, content string
+		want          int
+	}{
+		{"set", "theme = \"wudao\"\ncompletion_limit = 30\n", 30},
+		{"unset", "theme = \"wudao\"\n", DefaultCompletionLimit},
+		{"zero", "completion_limit = 0\n", DefaultCompletionLimit},
+		{"negative", "completion_limit = -3\n", DefaultCompletionLimit},
+		{"not a number", "completion_limit = \"many\"\n", DefaultCompletionLimit},
+		{"broken file", "completion_limit = \n", DefaultCompletionLimit},
+		{"huge", "completion_limit = 99999999999\n", 1 << 20},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(dir, tt.name+".toml")
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := completionLimitAt(path); got != tt.want {
+				t.Fatalf("completionLimitAt() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+	if got := completionLimitAt(filepath.Join(dir, "missing.toml")); got != DefaultCompletionLimit {
+		t.Fatalf("completionLimitAt(missing) = %d", got)
+	}
 }

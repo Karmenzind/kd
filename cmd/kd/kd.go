@@ -85,6 +85,7 @@ var um = map[string]string{
 	"edit-config":     "edit configuration file with the default editor 用默认编辑器打开配置文件",
 	"status":          "show running status 展示运行信息",
 	"completion":      "print the shell completion script (bash/zsh/fish/pwsh) 输出shell补全脚本",
+	"words":           "print the words query completion offers, most likely first, with cached definitions (e.g. for fzf) 输出补全用的单词列表及本地释义，常用的在前",
 	"log-to-stream":   "redirect logging output to stdout&stderr (for debugging or server mode)",
 }
 
@@ -429,6 +430,7 @@ func newCLICommand(actions cliActions) *cli.Command {
 			&cli.BoolFlag{Name: "generate-config", HideDefault: true, Action: actions.generateConfig, Usage: um["generate-config"]},
 			&cli.BoolFlag{Name: "edit-config", HideDefault: true, Action: actions.editConfig, Usage: um["edit-config"]},
 			&cli.StringFlag{Name: "completion", Action: flagCompletion, Usage: um["completion"]},
+			&cli.BoolFlag{Name: "words", HideDefault: true, Action: flagWords, Usage: um["words"]},
 			&cli.BoolFlag{Name: "status", HideDefault: true, Action: actions.status, Hidden: true, Usage: um["status"]},
 			&cli.BoolFlag{Name: "log-to-stream", HideDefault: true, Hidden: true, Usage: um["log-to-stream"]},
 		},
@@ -456,6 +458,12 @@ func main() {
 
 func runCLI() error {
 	basicCheck()
+	if isCompletionRequest(os.Args) {
+		// The shell runs kd on every Tab: answer from the word list and
+		// query history alone, without the config, logging or the cache
+		// database. Completion never runs an action.
+		return newCLICommand(cliActions{}).Run(context.Background(), os.Args)
+	}
 	if err := run.EnsureCacheDirs(); err != nil {
 		d.EchoFatal("%s", err)
 	}
@@ -508,13 +516,13 @@ func runCLI() error {
 		status:         flagStatus,
 		root: func(ctx context.Context, cmd *cli.Command) error {
 			// 这里BoolFlag都当subcommand用
-			// The completion script is sourced from stdout, so no update notice
-			// may follow it.
-			if !cmd.Bool("update") && !cmd.Bool("json") && !cmd.IsSet("completion") {
+			// The completion script is sourced from stdout and the word list
+			// is piped to other programs, so no update notice may follow them.
+			if !cmd.Bool("update") && !cmd.Bool("json") && !cmd.IsSet("completion") && !cmd.Bool("words") {
 				defer checkAndNoticeUpdate()
 			}
 
-			if cmd.IsSet("completion") || pkg.HasAnyFlag("init", "server", "daemon", "stop", "restart", "update", "generate-config", "edit-config", "status") {
+			if cmd.IsSet("completion") || pkg.HasAnyFlag("init", "server", "daemon", "stop", "restart", "update", "generate-config", "edit-config", "status", "words") {
 				return nil
 			}
 

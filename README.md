@@ -34,6 +34,7 @@ kd 专注于简洁、高效、丝滑的查询功能，不会发展成集成式�
     * [配置文件](#配置文件)
     * [更多特性](#更多特性)
         * [Shell补全](#shell补全)
+        * [用fzf模糊选词（可选）](#用fzf模糊选词可选)
         * [读音功能（experimental）](#读音功能experimental)
 * [🎈 提升体验技巧](#-提升体验技巧)
     * [NeoVim插件kd_translate.nvim](#neovim插件kd_translatenvim)
@@ -211,6 +212,7 @@ GLOBAL OPTIONS:
    --generate-config        generate config sample 生成配置文件，Linux/Mac默认地址为~/.config/kd.toml，Win为~\kd.toml
    --edit-config            edit configuration file with the default editor 用默认编辑器打开配置文件
    --completion value       print the shell completion script (bash/zsh/fish/pwsh) 输出shell补全脚本
+   --words                  print the words query completion offers, most likely first, with cached definitions (e.g. for fzf) 输出补全用的单词列表及本地释义，常用的在前
    --help, -h               show help
    --version, -v            print the version
 ```
@@ -249,6 +251,9 @@ split_camelcase_and_snakecase = false
 
 # 音频缓存目录大小上限（MiB），默认2048（2 GiB）；设为0时朗读后不保留音频
 audio_cache_max_size_mb = 2048
+
+# 按一次Tab最多给出的单词补全候选数，至少为1
+completion_limit = 12
 
 # 颜色主题，支持：temp/wudao
 theme = "temp"
@@ -302,16 +307,127 @@ freq_alert = false
 
 #### Shell补全
 
-按Tab可补全参数、主题名（`--theme`后）和shell名（`--completion`后）。单词补全（热词、查询历史）计划在下一阶段实现
+按Tab可补全参数、主题名（`--theme`后）、shell名（`--completion`后）和要查的英文单词
 
 | shell | 加载方式 |
 |---|---|
-| bash | 需要bash-completion（多数Linux发行版默认已安装，Git Bash自带）。在`~/.bashrc`中加入`source <(kd --completion bash)` |
+| bash | 在`~/.bashrc`中加入`source <(kd --completion bash)` |
 | zsh | 在`~/.zshrc`中`compinit`之后加入`source <(kd --completion zsh)` |
-| fish | 执行`kd --completion fish > ~/.config/fish/completions/kd.fish` |
+| fish | 执行`echo 'kd --completion fish \| source' > ~/.config/fish/completions/kd.fish` |
 | pwsh | 在`$PROFILE`中加入`kd --completion pwsh \| Out-String \| Invoke-Expression` |
 
-> 输入单词时没有候选项，bash和zsh会退回到补全文件名，这是补全框架的默认行为
+每次启动shell时都从kd重新加载补全脚本（fish在第一次补全kd时加载），升级kd后新开的shell自动用上新脚本。以前用`kd --completion fish > ~/.config/fish/completions/kd.fish`保存过脚本的，请执行一次上面的新命令，否则升级后旧脚本只能补全参数
+
+**单词补全**：从输入第一个字母开始，每按一次Tab把已输入的部分往后延长几个字母，一段一段缩小到想要的词。例如：
+
+```
+$ kd ac<Tab><Tab>
+acti      -- action, active…
+acco      -- according, account…
+actual    -- actually, actual
+acce      -- access, accept…
+act
+across
+……
+$ kd acco<Tab><Tab>
+account     -- account, accounts…
+accord      -- according, accordance…
+accomp      -- accompanied, accomplished…
+accommodat  -- accommodation, accommodate
+$ kd environm<Tab><Tab>
+environment    -- n. 环境，外界
+environmental  -- adj. 环境的，周围的；有关环境的
+environments   -- n. [环境] 环境；（计算机系统运行的）[环境] 环境（environmen…
+```
+
+- 候选来自查过的词、约1万个常用英文词和本地词库（查过的词和离线词库）里的词，按这个顺序排列，常用词按词频排列；本地词库按输入的前缀实时查询
+- 说明是几个例词的是片段（以“…”结尾表示还有更多），补全后不加空格，可以接着输入或再按Tab；剩下的词不多时直接给出完整单词
+- 完整单词旁显示它的简要释义（第一条，过长时截断），取自本地词库，所以只显示查过的词和离线词库里有的词；补全时不联网
+- 一次最多给出12个候选（配置项`completion_limit`可改），没列出的分支再多输入一个字母就会出现
+- 只补全英文字母组成的单词，中文和其他字符没有候选
+
+各shell的差异：
+
+- bash不显示说明文字（第二次按Tab列出候选时会显示），也没有菜单，看到候选后继续输入即可
+- zsh、fish会在每个候选旁显示说明
+- pwsh默认按Tab轮换候选，不显示说明；按Ctrl+Space打开菜单（或用`Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete`让Tab打开菜单），菜单下方显示当前选中候选的说明，切换候选时跟着变
+- fish在菜单里选中片段后总会加一个空格，需要按一次退格再继续，这是fish的限制
+- 没有候选时，bash和zsh会退回到补全文件名，这是补全框架的默认行为
+
+#### 用fzf模糊选词（可选）
+
+已安装[fzf](https://github.com/junegunn/fzf)时，可以加一个快捷键：按Alt+k打开fzf，从kd的单词列表里模糊搜索（不记得拼写时很方便，例如输入`acmdt`能找到accommodate），每个词后面显示本地词库里的简要释义，回车后替换光标前正在输入的词。kd不会检测或安装fzf，不用fzf时无需配置
+
+<details>
+<summary>bash（加入~/.bashrc）</summary>
+
+```bash
+__kd_fzf() {
+  local left=${READLINE_LINE:0:READLINE_POINT} word picked
+  word=${left##*[[:space:]]}
+  picked=$(kd --words | fzf --height 40% --reverse --tiebreak=index --delimiter '\t' --nth 1 --tabstop 16 --query "$word") || return
+  picked=${picked%%$'\t'*}
+  READLINE_LINE=${left%"$word"}$picked" "${READLINE_LINE:READLINE_POINT}
+  READLINE_POINT=$(( ${#left} - ${#word} + ${#picked} + 1 ))
+}
+bind -x '"\ek": __kd_fzf'
+```
+</details>
+
+<details>
+<summary>zsh（加入~/.zshrc）</summary>
+
+```zsh
+__kd_fzf() {
+  local word=${LBUFFER##*[[:space:]]} picked
+  picked=$(kd --words | fzf --height 40% --reverse --tiebreak=index --delimiter '\t' --nth 1 --tabstop 16 --query "$word") &&
+    LBUFFER=${LBUFFER%"$word"}${picked%%$'\t'*}" "
+  zle reset-prompt
+}
+zle -N __kd_fzf
+bindkey '\ek' __kd_fzf
+```
+</details>
+
+<details>
+<summary>fish（保存为~/.config/fish/conf.d/kd-fzf.fish）</summary>
+
+```fish
+function __kd_fzf
+    set -l picked (kd --words | fzf --height 40% --reverse --tiebreak=index --delimiter '\t' --nth 1 --tabstop 16 --query (commandline -ct))
+    and commandline -rt -- (string split -f 1 \t -- $picked)" "
+    commandline -f repaint
+end
+bind \ek __kd_fzf
+```
+</details>
+
+<details>
+<summary>pwsh（加入$PROFILE）</summary>
+
+```powershell
+Set-PSReadLineKeyHandler -Chord 'Alt+k' -BriefDescription 'kd: pick a word with fzf' -ScriptBlock {
+    $line = $null; $cursor = $null
+    [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+    $word = ($line.Substring(0, $cursor) -split '\s')[-1]
+    # kd输出UTF-8，中文Windows控制台默认的936代码页会把释义解成乱码
+    $encoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $picked = kd --words | fzf --height 40% --reverse --tiebreak=index --delimiter '\t' --nth 1 --tabstop 16 --query "$word"
+    } finally {
+        [Console]::OutputEncoding = $encoding
+    }
+    if ($picked) {
+        $picked = $picked.Split("`t")[0]
+        [Microsoft.PowerShell.PSConsoleReadLine]::Replace($cursor - $word.Length, $word.Length, "$picked ")
+    }
+    [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+}
+```
+</details>
+
+想换快捷键，改最后一行（pwsh改`-Chord`）即可。`kd --words`输出的列表与Tab补全同源、同样排序，每行是单词，本地词库有释义时后面跟一个Tab和简要释义，也可以接到其他工具里使用（只要单词可以用`cut -f1`）
 
 #### 读音功能（experimental）
 
@@ -461,7 +577,6 @@ go test -tags e2e -count=1 ./e2e
 
 **近期**
 
-- 支持单词补全，包含[热词](https://github.com/first20hours/google-10000-english)和查询历史（参数补全已支持）
 - 支持生词本功能
 
 **长期**
@@ -469,7 +584,6 @@ go test -tags e2e -count=1 ./e2e
 - 增加多种主题，包含常见配色如Gruvbox/Molokai，仿照bat实现
 - 引入多种查询源和词库，如stardict、bing等
 - 增加远程服务端
-- 支持通过fzf补全
 - Vim插件，浮窗显示查词结果
 - 离线词库周期更新
 
@@ -477,4 +591,5 @@ go test -tags e2e -count=1 ./e2e
 ## Thanks to
 
 - 本项目受[无道词典](https://github.com/ChestnutHeng/Wudao-dict)启发，在复刻Wudao核心功能的基础上增加了更丰富的特性。我是Wudao的多年用户，日常工作生活重度依赖随手`wd abandon`，但可惜这个项目已经很久未更新，且存在一些可以优化的地方，所以忍不住重写了一个，选择Go是为了方便地解决安装和跨平台问题。
+- 单词补全的常用词表来自[wordfreq](https://github.com/rspeer/wordfreq)（Robyn Speer），其词频数据以[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)协议发布，并包含[Google Books Ngrams](http://books.google.com/ngrams)的数据。kd内置的词表`internal/complete/words_en.txt`是这份数据的改编，以同一协议发布
 - 不吝创建Issue、提出建议和意见的各位，让我从这个纯兴趣项目中学到很多，非常感激。
