@@ -94,9 +94,12 @@ func TestConfigValidation(t *testing.T) {
 	}
 }
 
+// The generated config holds the defaults, never the loaded config (#53):
+// --generate-config runs after the user's file has been read into Cfg.
 func TestGenerateDefaultConfig(t *testing.T) {
 	originalCfg := Cfg
-	Cfg = Config{Theme: "temp", Paging: true, EnableEmoji: true, AudioCacheMaxSizeMB: 2048}
+	Cfg = Config{Theme: "wudao", Brief: true, AudioCacheMaxSizeMB: 1,
+		Display: DisplayConfig{Title: true}, Logging: LoggerConfig{Level: "debug"}}
 	t.Cleanup(func() { Cfg = originalCfg })
 
 	got, err := GenerateDefaultConfig()
@@ -108,11 +111,12 @@ func TestGenerateDefaultConfig(t *testing.T) {
 			t.Fatalf("generated config contains internal field %q:\n%s", unexpected, got)
 		}
 	}
-	if !strings.Contains(got, `theme = "temp"`) ||
-		!strings.Contains(got, "audio_cache_max_size_mb = 2048") ||
-		!strings.Contains(got, "split_camelcase_and_snakecase = false") ||
-		!strings.Contains(got, "[logging]") {
-		t.Fatalf("generated config is missing expected settings:\n%s", got)
+	for _, want := range []string{`theme = "temp"`, "brief = false",
+		"audio_cache_max_size_mb = 2048", "split_camelcase_and_snakecase = false",
+		"[logging]", `level = "warn"`, "rank = true"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("generated config lacks %q:\n%s", want, got)
+		}
 	}
 }
 
@@ -169,9 +173,9 @@ func TestGeneratedConfigRoundTrip(t *testing.T) {
 			Stderr: true,
 		},
 	}
-	generated, err := GenerateDefaultConfig()
+	generated, err := encodeConfig(Cfg)
 	if err != nil {
-		t.Fatalf("GenerateDefaultConfig() error = %v", err)
+		t.Fatalf("encodeConfig() error = %v", err)
 	}
 
 	CONFIG_PATH = filepath.Join(t.TempDir(), "generated.toml")
@@ -270,9 +274,9 @@ func TestDisplayConfig(t *testing.T) {
 
 	t.Run("generated config round trip", func(t *testing.T) {
 		Cfg = Config{Theme: "temp", Display: partial}
-		generated, err := GenerateDefaultConfig()
+		generated, err := encodeConfig(Cfg)
 		if err != nil {
-			t.Fatalf("GenerateDefaultConfig() error = %v", err)
+			t.Fatalf("encodeConfig() error = %v", err)
 		}
 		if !strings.Contains(generated, "[display]") || !strings.Contains(generated, "rank = false") {
 			t.Fatalf("generated config is missing the display table:\n%s", generated)

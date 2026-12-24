@@ -183,16 +183,22 @@ func parseConfig() (err error) {
 		Cfg.ModTime = fileinfo.ModTime().Unix()
 		_, err = toml.DecodeFile(p, &Cfg)
 	} else {
-		switch runtime.GOOS {
-		// case "darwin": // MacOS
-		//     Cfg.Paging = false
-		case "linux":
-			if run.Info.GetOSInfo().IsDebianBased {
-				Cfg.Paging = false
-			}
-		}
+		applyPlatformDefaults(&Cfg)
 	}
 	return err
+}
+
+// applyPlatformDefaults changes the defaults that depend on the system, for
+// when no config file exists.
+func applyPlatformDefaults(c *Config) {
+	switch runtime.GOOS {
+	// case "darwin": // MacOS
+	//     c.Paging = false
+	case "linux":
+		if run.Info.GetOSInfo().IsDebianBased {
+			c.Paging = false
+		}
+	}
 }
 
 func InitConfig() error {
