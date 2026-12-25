@@ -109,8 +109,10 @@ func runKD(t *testing.T, home, port string, opts kdRun, args ...string) kdResult
 	if systemctlCalls != "" {
 		if body, err := os.ReadFile(systemctlCalls); err == nil {
 			for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
-				if !strings.HasPrefix(line, "is-active ") {
-					t.Errorf("kd asked systemctl to %q, want only is-active", line)
+				// The fake answers neither active nor enabled, so kd may ask
+				// but must not act.
+				if !strings.HasPrefix(line, "is-active ") && !strings.HasPrefix(line, "is-enabled ") {
+					t.Errorf("kd asked systemctl to %q, want only is-active or is-enabled", line)
 				}
 			}
 		}

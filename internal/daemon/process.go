@@ -62,7 +62,24 @@ func StartDaemonProcess() error {
 }
 
 func startDaemonProcess(announce bool) error {
-	ping, err := startDaemon(DefaultAddress(), DaemonStartTimeout, launchDaemonProcess)
+	viaSystemd := false
+	ping, err := startDaemon(DefaultAddress(), daemonStartTimeout, func() (<-chan error, error) {
+		// Decided only now, when nothing answers on the port: a query that
+		// finds the daemon running never calls systemctl.
+		if systemdServiceEnabled() {
+			if err := StartSystemdService(); err == nil {
+				viaSystemd = true
+				return nil, nil
+			}
+		}
+		return launchOwnProcess()
+	})
+	if viaSystemd && errors.Is(err, ErrDaemonStartTimeout) {
+		// systemd accepted the start but no daemon came up (for example the
+		// unit points at a kd that is not there): start one ourselves.
+		zap.S().Warnf("Daemon did not become ready through systemd (%s); starting it directly", err)
+		ping, err = startDaemon(DefaultAddress(), daemonStartTimeout, launchOwnProcess)
+	}
 	if err != nil {
 		return err
 	}
@@ -74,6 +91,39 @@ func startDaemonProcess(announce bool) error {
 }
 
 type daemonLauncher func() (<-chan error, error)
+
+// Tests replace these to start a stub instead of a kd process and to keep
+// the timeout short.
+var (
+	launchOwnProcess   daemonLauncher = launchDaemonProcess
+	daemonStartTimeout                = DaemonStartTimeout
+)
+
+// systemdServiceEnabled reports whether the user enabled the kd-server user
+// service, in which case the daemon is started through systemd so that it
+// stays under its management. Always false outside Linux.
+func systemdServiceEnabled() bool {
+	return runtime.GOOS == "linux" && systemd.ServiceIsEnabled(SYSTEMD_UNIT_NAME, true)
+}
+
+// SystemdServiceActive reports whether the daemon is running as the kd-server
+// user service. Always false outside Linux.
+func SystemdServiceActive() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	active, _ := systemd.ServiceIsActive(SYSTEMD_UNIT_NAME, true)
+	return active
+}
+
+// StartSystemdService starts the kd-server user service.
+func StartSystemdService() error {
+	out, err := systemd.StartService(SYSTEMD_UNIT_NAME, true)
+	if err != nil {
+		return fmt.Errorf("systemctl start --user %s: %w: %s", SYSTEMD_UNIT_NAME, err, out)
+	}
+	return nil
+}
 
 func launchDaemonProcess() (<-chan error, error) {
 	kdpath, err := pkg.GetExecutablePath()
@@ -162,7 +212,7 @@ func killDaemonIfRunning(announce bool) error {
 	if runtime.GOOS == "linux" {
 		if yes, _ := systemd.ServiceIsActive(SYSTEMD_UNIT_NAME, true); yes {
 			if announce {
-				d.EchoWarn("检测到daemon作为systemd unit运行，将使用systemctl停止，再次启动需执行systemctl start --user %s", SYSTEMD_UNIT_NAME)
+				d.EchoWarn("检测到daemon作为systemd unit运行，将使用systemctl停止")
 			}
 			_, err := systemd.StopService(SYSTEMD_UNIT_NAME, true)
 			if err == nil && announce {

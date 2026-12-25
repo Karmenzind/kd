@@ -182,6 +182,14 @@ if [ "$1" = is-active ]; then
   printf '%s\n' "$KD_T6_SYSTEMCTL_STATE"
   exit 0
 fi
+if [ "$1" = is-enabled ]; then
+  printf '%s\n' "${KD_T6_SYSTEMCTL_ENABLED:-disabled}"
+  exit 0
+fi
+# A test that waits on the FIFO brings its stub daemon up when start is called.
+if [ "$1" = start ] && [ "$KD_T6_SYSTEMCTL_EXIT" = 0 ] && [ -n "$KD_T6_SYSTEMCTL_STARTED" ]; then
+  echo started > "$KD_T6_SYSTEMCTL_STARTED"
+fi
 exit "$KD_T6_SYSTEMCTL_EXIT"
 `
 	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(body), 0o700); err != nil {

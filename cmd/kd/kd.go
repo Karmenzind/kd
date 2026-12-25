@@ -174,18 +174,34 @@ func flagUpdate(_ context.Context, cmd *cli.Command, _ bool) (err error) {
 
 	if doUpdate {
 		// emoji.Println(":lightning: Let's update now")
-		if err = daemon.KillDaemonIfRunning(); err != nil {
-			warnMsg := "可能会影响后续文件替换。如果出现问题，请手动执行`kd --stop`后重试"
-			d.EchoWarn("停止守护进程出现异常（%s），%s", err, warnMsg)
-			if p, perr := daemon.FindServerProcess(); perr == nil {
-				if p == nil {
-					d.EchoOkay("守护进程已确认停止")
-				} else {
-					d.EchoWarn("守护进程（PID %v）未能停止，%s", p.Pid, warnMsg)
-				}
+		err = replaceBinary(func() error { return update.UpdateBinary(VERSION) })
+	}
+	return err
+}
+
+// replaceBinary stops the daemon, runs replace and, when the daemon was
+// running as the systemd service, starts that service again, whether replace
+// succeeded or not. A daemon kd started itself comes back with the next query.
+func replaceBinary(replace func() error) error {
+	viaSystemd := daemon.SystemdServiceActive()
+	if err := daemon.KillDaemonIfRunning(); err != nil {
+		warnMsg := "可能会影响后续文件替换。如果出现问题，请手动执行`kd --stop`后重试"
+		d.EchoWarn("停止守护进程出现异常（%s），%s", err, warnMsg)
+		if p, perr := daemon.FindServerProcess(); perr == nil {
+			if p == nil {
+				d.EchoOkay("守护进程已确认停止")
+			} else {
+				d.EchoWarn("守护进程（PID %v）未能停止，%s", p.Pid, warnMsg)
 			}
 		}
-		err = update.UpdateBinary(VERSION)
+	}
+	err := replace()
+	if viaSystemd {
+		if startErr := daemon.StartSystemdService(); startErr != nil {
+			d.EchoWarn("未能重新启动kd-server服务（%s），请手动执行`systemctl --user start %s`", startErr, daemon.SYSTEMD_UNIT_NAME)
+		} else {
+			d.EchoOkay("已通过systemd重新启动kd-server服务")
+		}
 	}
 	return err
 }

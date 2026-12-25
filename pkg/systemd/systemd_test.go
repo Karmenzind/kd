@@ -20,6 +20,15 @@ if /i "%subcmd%"=="is-active" (
   )
   exit /b 0
 )
+if /i "%subcmd%"=="is-enabled" (
+  if "%KD_FAKE_SYSTEMCTL_ENABLED%"=="" (
+    <nul set /p "=disabled"
+    exit /b 1
+  )
+  <nul set /p "=%KD_FAKE_SYSTEMCTL_ENABLED%"
+  exit /b 0
+)
+if /i "%subcmd%"=="start" exit /b 0
 if /i "%subcmd%"=="stop" exit /b 0
 if /i "%subcmd%"=="restart" exit /b 0
 echo unknown 1>&2
@@ -43,7 +52,14 @@ is-active)
     echo inactive
   fi
   ;;
-stop|restart)
+is-enabled)
+  if [ -z "$KD_FAKE_SYSTEMCTL_ENABLED" ]; then
+    echo disabled
+    exit 1
+  fi
+  echo "$KD_FAKE_SYSTEMCTL_ENABLED"
+  ;;
+start|stop|restart)
   ;;
 *)
   echo unknown 1>&2
@@ -93,10 +109,34 @@ func TestServiceIsActiveActive(t *testing.T) {
 	}
 }
 
+func TestServiceIsEnabled(t *testing.T) {
+	dir := t.TempDir()
+	writeFakeSystemctl(t, dir)
+	prependPATH(t, dir)
+	for state, want := range map[string]bool{
+		"enabled": true, "enabled-runtime": true, "": false, "static": false, "masked": false, "linked": false,
+	} {
+		t.Setenv("KD_FAKE_SYSTEMCTL_ENABLED", state)
+		if got := ServiceIsEnabled("kd-server", true); got != want {
+			t.Errorf("ServiceIsEnabled() with state %q = %v, want %v", state, got, want)
+		}
+	}
+}
+
+func TestServiceIsEnabledWithoutSystemctl(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	if ServiceIsEnabled("kd-server", true) {
+		t.Fatal("ServiceIsEnabled() = true without systemctl")
+	}
+}
+
 func TestStopAndRestartService(t *testing.T) {
 	dir := t.TempDir()
 	writeFakeSystemctl(t, dir)
 	prependPATH(t, dir)
+	if _, err := StartService("kd-server", true); err != nil {
+		t.Fatalf("StartService() error = %v", err)
+	}
 
 	if _, err := StopService("kd-server", true); err != nil {
 		t.Fatalf("StopService() error = %v", err)
