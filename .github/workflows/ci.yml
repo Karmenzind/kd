@@ -16,6 +16,7 @@ jobs:
   # badge. The race detector needs cgo on Linux; release builds stay pure Go.
   ubuntu:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       pct: ${{ steps.cover.outputs.pct }}
     steps:
@@ -31,6 +32,9 @@ jobs:
 
       - name: Vet
         run: go vet ./...
+
+      - name: Vet the e2e tests
+        run: go vet -tags e2e ./e2e
 
       - name: Test with race detector and coverage
         env:
@@ -53,6 +57,7 @@ jobs:
     if: github.event_name == 'push' && github.repository == 'Karmenzind/kd'
     needs: ubuntu
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     continue-on-error: true
     concurrency:
       group: coverage-badge
@@ -84,6 +89,7 @@ jobs:
           - macos-latest
           - windows-latest
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     env:
       CGO_ENABLED: "0"
     steps:
@@ -99,6 +105,11 @@ jobs:
 
       - name: Vet
         run: go vet ./...
+
+      # e2e/ is built only with its tag and runs nowhere in this job; vetting
+      # it is what compiles its Windows and macOS code.
+      - name: Vet the e2e tests
+        run: go vet -tags e2e ./e2e
 
       - name: Test
         run: go test -count=1 ./...
@@ -133,6 +144,7 @@ jobs:
 
   cross-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       CGO_ENABLED: "0"
     steps:
@@ -145,6 +157,12 @@ jobs:
         with:
           go-version: '1.27.x'
           check-latest: true
+          # The cache key is a hash of these files. With go.sum alone this job
+          # and `ubuntu` share one key, and whichever finishes second cannot
+          # save its build cache.
+          cache-dependency-path: |
+            go.sum
+            scripts/build.sh
 
       - name: Build all targets
         run: bash scripts/build.sh --all
@@ -153,6 +171,7 @@ jobs:
   # checks that the AUR kd-bin package still builds and installs with it.
   archlinux:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     container: archlinux:base-devel
     defaults:
       run:
@@ -223,7 +242,17 @@ jobs:
 
       - name: Smoke test tab completion
         working-directory: /home/builder/kd
-        run: as-builder env KD_E2E_SHELLS=bash,fish go test -tags e2e -count=1 -run 'TestShells/.*/tab_completion' ./e2e
+        run: |
+          # -run picks the cases by name and go test passes when nothing
+          # matches or a case skips itself, so list the cases and require
+          # each shell's to have passed.
+          as-builder env KD_E2E_SHELLS=bash,fish go test -tags e2e -count=1 -v -run 'TestShells/.*/tab_completion' ./e2e | tee "$RUNNER_TEMP/tab.txt"
+          for sh in bash fish; do
+            grep -q -- "--- PASS: TestShells/$sh/tab_completion " "$RUNNER_TEMP/tab.txt" || {
+              echo "::error::the $sh Tab completion case did not run and pass"
+              exit 1
+            }
+          done
 
       - name: Clone kd-bin from AUR
         id: aur
@@ -260,7 +289,9 @@ jobs:
           if grep -qF "$license_err" "$RUNNER_TEMP/namcap.txt"; then
             echo "::warning::kd-bin LICENSE is not under /usr/share/licenses/kd-bin/ (fix in the 0.1.0 PKGBUILD)"
           fi
-          if grep -E ' E: |^Error: ' "$RUNNER_TEMP/namcap.txt" | grep -qvF "$license_err"; then
+          # No grep -q at the end of the pipe: it exits at the first match, and
+          # under pipefail the first grep can then fail and hide the errors.
+          if grep -E ' E: |^Error: ' "$RUNNER_TEMP/namcap.txt" | grep -vF "$license_err" >/dev/null; then
             echo "::error::namcap reported errors"
             exit 1
           fi

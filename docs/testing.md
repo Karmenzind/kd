@@ -22,12 +22,16 @@ pieces fit together and the traps found while writing the current tests.
   `CGO_ENABLED=0`, and a real `kd --daemon` / `--status` / `--stop` smoke test
   in a temporary HOME. A pre-created `<cache>/run/last_fetch_db` marker makes
   the data-download job skip, so the smoke test makes no network requests.
-- `cross-build`: `bash scripts/build.sh --all`.
+- `cross-build`: `bash scripts/build.sh --all`. Its setup-go cache key also
+  hashes `scripts/build.sh`: with `go.sum` alone it shared a key with `ubuntu`,
+  and whichever job finished second could not save its build cache.
 - `archlinux`: an `archlinux:base-devel` container. As the non-root user
   `builder` (kd refuses root) it runs the unit tests with `CGO_ENABLED=0`, the
   same daemon smoke test, `--generate-config </dev/null` (EOF answers yes), and
   the bash/fish Tab-completion e2e cases filtered by name (these build kd and
-  run `kd --stop` only; no lookups). It then clones the `kd-bin` AUR package,
+  run `kd --stop` only; no lookups). `go test` passes when the filter matches
+  nothing or a case skips itself, so the step runs with `-v` and requires a
+  `--- PASS` line for each shell. It then clones the `kd-bin` AUR package,
   builds it with this commit's binary, checks it with namcap and installs it.
   - namcap exits 0 even on errors, so the job fails on ` E: ` or `^Error: ` in
     its output; warnings pass.
@@ -41,6 +45,10 @@ pieces fit together and the traps found while writing the current tests.
     `"$pkgdir/usr/share/licenses/$pkgname/LICENSE"`) is on the AUR, that one
     namcap error and the installed-license check only warn. Remove both
     exceptions in `ci.yml` once it is.
+
+Every job has `timeout-minutes`. `ubuntu` and `test` also run
+`go vet -tags e2e ./e2e`: the e2e tests run only in `archlinux` (bash and fish),
+so this is what compiles their macOS and Windows code.
 
 Unit tests never reach the network; CI only downloads Go, pacman packages and
 the AUR repository. `e2e/` needs the real Youdao service and is run by hand.
