@@ -21,11 +21,12 @@ __kd_bash_autocomplete() {
   local cur prev words cword
   __kd_init_completion -n "=:" || return
 
-  # kd gets the words before the cursor and the word being typed, even when
-  # that is empty, and prints "token" or "token:description" lines. A word's
+  # kd gets the words before the cursor and the word being typed, marked with
+  # "word=" unless it is a flag, and prints "token" or "token:description" lines. A word's
   # description is its definition; a fragment's starts with "+".
   local -a tokens=() descriptions=()
-  local line token description longest=0 fragment=0
+  local line token description longest=0 fragment=0 typed="word=${cur}"
+  [[ "${cur}" == -* ]] && typed="${cur}"
   while IFS= read -r line; do
     token="${line%%:*}"
     description=""
@@ -38,7 +39,7 @@ __kd_bash_autocomplete() {
     tokens+=("${token}")
     descriptions+=("${description}")
     (( ${#token} > longest )) && longest=${#token}
-  done < <("${words[0]}" "${words[@]:1:cword-1}" "${cur}" --generate-shell-completion 2>/dev/null)
+  done < <("${words[0]}" "${words[@]:1:cword-1}" "${typed}" --generate-shell-completion 2>/dev/null)
 
   # Keep kd's order, most likely first (Bash 4.4+).
   compopt -o nosort 2>/dev/null

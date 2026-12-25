@@ -316,7 +316,7 @@ freq_alert = false
 | fish | 执行`echo 'kd --completion fish \| source' > ~/.config/fish/completions/kd.fish` |
 | pwsh | 在`$PROFILE`中加入`kd --completion pwsh \| Out-String \| Invoke-Expression` |
 
-每次启动shell时都从kd重新加载补全脚本（fish在第一次补全kd时加载），升级kd后新开的shell自动用上新脚本。以前用`kd --completion fish > ~/.config/fish/completions/kd.fish`保存过脚本的，请执行一次上面的新命令，否则升级后旧脚本只能补全参数
+每次启动shell时都从kd重新加载补全脚本（fish在第一次补全kd时加载），升级kd后新开的shell自动用上新脚本。以前用`kd --completion fish > ~/.config/fish/completions/kd.fish`保存过脚本的，请执行一次上面的新命令；其他shell把脚本存成文件加载的，也请重新生成。旧脚本升级后只能补全参数，不补全单词
 
 **单词补全**：从输入第一个字母开始，每按一次Tab把已输入的部分往后延长几个字母，一段一段缩小到想要的词。例如：
 

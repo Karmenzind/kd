@@ -17,8 +17,20 @@ func completionTokensOf(t *testing.T, words ...string) ([]string, cliObservation
 }
 
 // completionLinesOf is completionTokensOf that also returns the descriptions,
-// "" where a candidate has none.
+// "" where a candidate has none. Like kd's scripts, it marks the last word,
+// the one being typed, unless that is a flag.
 func completionLinesOf(t *testing.T, words ...string) ([]string, []string, cliObservation) {
+	t.Helper()
+	words = append([]string{}, words...)
+	if n := len(words); n > 0 && !strings.HasPrefix(words[n-1], "-") {
+		words[n-1] = typedWordMark + words[n-1]
+	}
+	return completionLinesOfRequest(t, words...)
+}
+
+// completionLinesOfRequest runs a completion request with exactly the given
+// arguments, as a script of any kd version sends them.
+func completionLinesOfRequest(t *testing.T, words ...string) ([]string, []string, cliObservation) {
 	t.Helper()
 	useFakeCompletionData(t, map[string]int{"accommodate": 3})
 	args := append(append([]string{}, words...), completionRequestFlag)
@@ -92,7 +104,8 @@ func TestCompletionCandidates(t *testing.T) {
 		words []string
 		want  []string
 	}{
-		// The scripts send the word being typed last, even when it is empty.
+		// The scripts send the word being typed last, even when it is empty;
+		// completionLinesOf marks it as they do.
 		{name: "flag prefix", words: []string{"--th"}, want: []string{"--theme"}},
 		{name: "theme values", words: []string{"--theme", ""}, want: themes},
 		{name: "theme values after short alias", words: []string{"-T", ""}, want: themes},
@@ -120,6 +133,32 @@ func TestCompletionCandidates(t *testing.T) {
 			}
 			if observation.rootCalls != 0 {
 				t.Fatalf("root action ran %d times during completion", observation.rootCalls)
+			}
+		})
+	}
+}
+
+// A request without the typed-word mark comes from a script of an older kd
+// version, or lost its empty word (PowerShell 7.0 to 7.2 drops empty
+// arguments): its last word is a finished one, and completing it would turn
+// `kd zone <Tab>` into `kd zone zone`.
+func TestCompletionOffersNoWordsWithoutTheMark(t *testing.T) {
+	tests := []struct {
+		name    string
+		request []string
+		want    []string
+	}{
+		{name: "old script after a finished word", request: []string{"zone"}},
+		{name: "old script after two words", request: []string{"hello", "zon"}},
+		{name: "old script after a flag value", request: []string{"--theme", "wudao"}},
+		{name: "marked empty word after a finished word", request: []string{"zone", typedWordMark}},
+		{name: "marked word", request: []string{"zone", typedWordMark + "zon"}, want: []string{"zone", "zones", "zonal"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, _, _ := completionLinesOfRequest(t, tt.request...)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("candidates = %q, want %q", got, tt.want)
 			}
 		})
 	}

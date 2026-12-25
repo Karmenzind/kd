@@ -19,9 +19,10 @@ import (
 )
 
 // Shell completion uses urfave/cli's completion request: kd's completion
-// scripts call kd with the words before the cursor, the word being typed
-// (empty when none) and completionRequestFlag, and completeRoot prints one
-// candidate per line as "token" or "token:description".
+// scripts call kd with the words before the cursor, the word being typed and
+// completionRequestFlag, and completeRoot prints one candidate per line as
+// "token" or "token:description". The word being typed is sent as it is when
+// it starts with "-", and after typedWordMark otherwise, even when empty.
 //
 // Besides flags and flag values, it completes query words (internal/complete)
 // from the word list, the query history and the words of the local cache that
@@ -31,8 +32,10 @@ import (
 // description that starts with fragmentMark; the scripts drop the mark and
 // add no space after a fragment, so the user can go on typing or press Tab
 // again. Scripts of older kd versions do not send the
-// word being typed unless it starts with "-"; for them completeRoot still
-// completes flags and flag values, and offers no query words.
+// word being typed unless it starts with "-", and neither mark it; for them
+// completeRoot still completes flags and flag values, and offers no query
+// words: without the mark it cannot tell the word being typed from a finished
+// one, and would complete `kd zone <Tab>` to `kd zone zone`.
 
 // completionCommandName names the hidden urfave/cli command that prints the
 // completion scripts. Its default name, "completion", is an English word that
@@ -42,6 +45,12 @@ import (
 const completionCommandName = "_completion"
 
 const completionRequestFlag = "--generate-shell-completion"
+
+// typedWordMark starts the argument that carries the word being typed, when
+// that is not a flag. It tells the word apart from the finished words before
+// it, and keeps the argument from being empty: PowerShell 7.0 to 7.2 drops
+// empty arguments to native commands.
+const typedWordMark = "word="
 
 // fragmentMark starts the description of a fragment candidate. Definitions and
 // flag usage never start with it.
@@ -159,7 +168,7 @@ func completeRoot(ctx context.Context, cmd *cli.Command) {
 		return
 	}
 	out := cmd.Root().Writer
-	last := tokens[len(tokens)-1]
+	last, marked := strings.CutPrefix(tokens[len(tokens)-1], typedWordMark)
 	inQuery := false // whether a query word comes before the last word
 	afterValueFlag := false
 	for i := 0; i < len(tokens)-1; i++ {
@@ -177,6 +186,10 @@ func completeRoot(ctx context.Context, cmd *cli.Command) {
 		}
 	}
 	switch {
+	case !marked && !strings.HasPrefix(last, "-"):
+		// A finished word from a script of an older kd version, which does
+		// not send the word being typed: there is nothing to complete.
+		return
 	case inQuery && strings.HasPrefix(last, "-"):
 		return
 	case !inQuery && afterValueFlag:

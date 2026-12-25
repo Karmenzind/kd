@@ -4,15 +4,18 @@
 Register-ArgumentCompleter -Native -CommandName kd, kd.exe -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
 
-    # kd gets the words before the cursor and the word being typed, even when
-    # that is empty, and prints "token" or "token:description" lines.
+    # kd gets the words before the cursor and the word being typed, marked with
+    # "word=" unless it is a flag, and prints "token" or "token:description"
+    # lines. The mark also keeps the argument from being empty, which
+    # PowerShell 7.0 to 7.2 would drop.
     $words = @($commandAst.CommandElements |
         Where-Object { $_.Extent.EndOffset -le $cursorPosition } |
         ForEach-Object { $_.Extent.Text })
     if ($wordToComplete -ne '' -and $words.Count -gt 1) {
         $words = @($words | Select-Object -SkipLast 1)
     }
-    $request = @($words | Select-Object -Skip 1) + $wordToComplete
+    $typed = if ($wordToComplete.StartsWith('-')) { $wordToComplete } else { "word=$wordToComplete" }
+    $request = @($words | Select-Object -Skip 1) + $typed
 
     # kd writes UTF-8. Decoding it with another console code page, such as
     # 936 on Chinese Windows, garbles the descriptions and can join lines.

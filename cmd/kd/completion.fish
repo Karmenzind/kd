@@ -5,10 +5,14 @@
 function __kd_perform_completion
     set -l args (commandline -opc)
     set -l current (commandline -ct)
-    # kd gets the words before the cursor and the word being typed, even when
-    # that is empty, and prints "token" or "token:description" lines. A word's
+    # kd gets the words before the cursor and the word being typed, marked with
+    # "word=" unless it is a flag, and prints "token" or "token:description" lines. A word's
     # description is its definition; a fragment's starts with "+".
-    for line in ($args[1] $args[2..-1] "$current" --generate-shell-completion 2>/dev/null)
+    set -l typed "word=$current"
+    if string match -q -- '-*' "$current"
+        set typed "$current"
+    end
+    for line in ($args[1] $args[2..-1] "$typed" --generate-shell-completion 2>/dev/null)
         set -l parts (string split -m 1 ":" -- "$line")
         if test -z "$parts[1]"
             continue
