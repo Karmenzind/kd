@@ -19,8 +19,10 @@
 - jsonapi_s后端跳过了柯林斯的交叉引用（如to be taken aback →see aback），可用headword和sees拼出来，与旧网页一致
 
 ## Long-term
-- 引入stardict源
-- 增加服务端
+- 引入多种查询源和词库，如stardict、bing等
+- 增加远程服务端
+- 增加多种主题，包含常见配色如Gruvbox/Molokai，仿照bat实现
+- 离线词库周期更新
 - 自动更新UA数据
 - 加入词库设置，供选择词库大小
 

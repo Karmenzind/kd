@@ -46,7 +46,6 @@ kd 专注于简洁、高效、丝滑的查询功能，不会发展成集成式�
     * [设置less为Pager后显示异常](#设置less为pager后显示异常)
     * [MacOS弹出“无法打开”提醒](#macos弹出无法打开提醒)
 * [🤝 参与开发](#-参与开发)
-* [📝 进度和计划](#-进度和计划)
 * [Thanks to](#thanks-to)
 
 <!-- vim-markdown-toc -->
@@ -54,7 +53,10 @@ kd 专注于简洁、高效、丝滑的查询功能，不会发展成集成式�
 ## :ballot_box_with_check: 特性
 
 - 极速响应，超低延迟 ⚡
-- 慢查询会在交互式终端显示查询词和真实查询阶段；快速查询不会闪现加载提示
+- 按Tab[渐进式补全单词](#shell补全)并显示中文释义，也可以[用fzf模糊选词](#用fzf模糊选词可选)
+
+    <img src="https://raw.githubusercontent.com/Karmenzind/i/master/kd/kd_completion.gif" width="49%" alt="Shell补全"> <img src="https://raw.githubusercontent.com/Karmenzind/i/master/kd/kd_fzf.gif" width="49%" alt="用fzf模糊选词">
+
 - 单文件运行，多平台兼容，无需安装任何依赖。Windows运行截图：
 
     <img src="https://raw.githubusercontent.com/Karmenzind/i/master/kd/win_terminal.png">
@@ -572,21 +574,6 @@ go test -tags e2e -count=1 ./e2e
 - 提交信息：参照已有写法，如`feat(config): ...`、`fix #85 (youdao): ...`
 
 更完整的项目约定见[AGENTS.md](AGENTS.md)
-
-## 📝 进度和计划
-
-**近期**
-
-- 支持生词本功能
-
-**长期**
-
-- 增加多种主题，包含常见配色如Gruvbox/Molokai，仿照bat实现
-- 引入多种查询源和词库，如stardict、bing等
-- 增加远程服务端
-- Vim插件，浮窗显示查词结果
-- 离线词库周期更新
-
 
 ## Thanks to
 
