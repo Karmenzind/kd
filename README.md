@@ -1,7 +1,5 @@
 # kd
 
-> 2026-07: 近期处于活跃开发阶段，欢迎通过 Issue 提出建议
-
 :stars: A crystal-clear terminal-native command-line dictionary for Linux, macOS and Windows.
 
 **Go 语言实现的简洁好用的命令行词典，原生面向终端，跨平台、易于安装、持续维护更新**
@@ -40,11 +38,9 @@ kd 专注于简洁、高效、丝滑的查询功能，不会发展成集成式�
     * [NeoVim 插件 kd_translate.nvim](#neovim-插件-kd_translatenvim)
     * [使用 tmux 的悬浮窗口显示结果](#使用-tmux-的悬浮窗口显示结果)
     * [通过 systemd 管理 daemon 进程](#通过-systemd-管理-daemon-进程)
-    * [生词本](#生词本)
 * [🎨 颜色主题](#-颜色主题)
 * [❓ 常见问题和解决方法](#-常见问题和解决方法)
     * [设置 less 为 Pager 后显示异常](#设置-less-为-pager-后显示异常)
-    * [MacOS 弹出“无法打开”提醒](#macos-弹出无法打开提醒)
 * [🤝 参与开发](#-参与开发)
 * [Thanks to](#thanks-to)
 
@@ -309,7 +305,7 @@ freq_alert = false
 
 #### Shell 补全
 
-按 Tab 可补全参数、主题名（`--theme` 后）、shell 名（`--completion` 后）和要查的英文单词
+按 Tab 补全参数和单词，效果见“特性”里的动图
 
 | shell | 加载方式 |
 |---|---|
@@ -318,47 +314,12 @@ freq_alert = false
 | fish | 执行 `echo 'kd --completion fish \| source' > ~/.config/fish/completions/kd.fish` |
 | pwsh | 在 `$PROFILE` 中加入 `kd --completion pwsh \| Out-String \| Invoke-Expression` |
 
-每次启动 shell 时都从 kd 重新加载补全脚本（fish 在第一次补全 kd 时加载），升级 kd 后新开的 shell 自动用上新脚本。以前用 `kd --completion fish > ~/.config/fish/completions/kd.fish` 保存过脚本的，请执行一次上面的新命令；其他 shell 把脚本存成文件加载的，也请重新生成。旧脚本升级后只能补全参数，不补全单词
-
-**单词补全**：从输入第一个字母开始，每按一次 Tab 把已输入的部分往后延长几个字母，一段一段缩小到想要的词。例如：
-
-```
-$ kd ac<Tab><Tab>
-acti      -- action, active…
-acco      -- according, account…
-actual    -- actually, actual
-acce      -- access, accept…
-act
-across
-……
-$ kd acco<Tab><Tab>
-account     -- account, accounts…
-accord      -- according, accordance…
-accomp      -- accompanied, accomplished…
-accommodat  -- accommodation, accommodate
-$ kd environm<Tab><Tab>
-environment    -- n. 环境，外界
-environmental  -- adj. 环境的，周围的；有关环境的
-environments   -- n. [环境] 环境；（计算机系统运行的）[环境] 环境（environmen…
-```
-
-- 候选来自查过的词、约 1 万个常用英文词和本地词库（查过的词和离线词库）里的词，按这个顺序排列，常用词按词频排列；本地词库按输入的前缀实时查询
-- 说明是几个例词的是片段（以“…”结尾表示还有更多），补全后不加空格，可以接着输入或再按 Tab；剩下的词不多时直接给出完整单词
-- 完整单词旁显示它的简要释义（第一条，过长时截断），取自本地词库，所以只显示查过的词和离线词库里有的词；补全时不联网
-- 一次最多给出 12 个候选（配置项 `completion_limit` 可改），没列出的分支再多输入一个字母就会出现
-- 只补全英文字母组成的单词，中文和其他字符没有候选
-
-各 shell 的差异：
-
-- bash 不显示说明文字（第二次按 Tab 列出候选时会显示），也没有菜单，看到候选后继续输入即可
-- zsh、fish 会在每个候选旁显示说明
-- pwsh 默认按 Tab 轮换候选，不显示说明；按 Ctrl+Space 打开菜单（或用 `Set-PSReadLineKeyHandler -Key Tab -Function MenuComplete` 让 Tab 打开菜单），菜单下方显示当前选中候选的说明，切换候选时跟着变
-- fish 在菜单里选中片段后总会加一个空格，需要按一次退格再继续，这是 fish 的限制
-- 没有候选时，bash 和 zsh 会退回到补全文件名，这是补全框架的默认行为
+- 以前把补全脚本存成文件的，请改用上表的方式，否则升级后只能补全参数
+- pwsh 按 Ctrl+Space 打开候选菜单；fish 选中片段后要先退格，再继续补全
 
 #### 用 fzf 模糊选词（可选）
 
-已安装 [fzf](https://github.com/junegunn/fzf) 时，可以加一个快捷键：按 Alt+k 打开 fzf，从 kd 的单词列表里模糊搜索（不记得拼写时很方便，例如输入 `acmdt` 能找到 accommodate），每个词后面显示本地词库里的简要释义，回车后替换光标前正在输入的词。kd 不会检测或安装 fzf，不用 fzf 时无需配置
+已安装 [fzf](https://github.com/junegunn/fzf) 时，加入下面的脚本，按 Alt+k 即可模糊选词：
 
 <details>
 <summary>bash（加入 ~/.bashrc）</summary>
@@ -429,8 +390,6 @@ Set-PSReadLineKeyHandler -Chord 'Alt+k' -BriefDescription 'kd: pick a word with 
 ```
 </details>
 
-想换快捷键，改最后一行（pwsh 改 `-Chord`）即可。`kd --words` 输出的列表与 Tab 补全同源、同样排序，每行是单词，本地词库有释义时后面跟一个 Tab 和简要释义，也可以接到其他工具里使用（只要单词可以用 `cut -f1`）
-
 #### 读音功能（experimental）
 
 ⚠️ 此功能需要访问 Google。目前处于实验阶段，请斟酌使用
@@ -480,12 +439,6 @@ fi
 
 内容参考 [kd-server.service](./scripts/kd-server.service)（请检查 service 文件中的 kd 路径是否与实际安装位置一致）
 
-### 生词本
-
-我还在犹豫生词本的具体实现形式，可能考虑作为笔记推送到 Notion 之类的应用。
-
-目前可以参考 [@exaithrg 提供的方式](https://github.com/Karmenzind/kd/issues/37)来做一个 Repo 形式的生词本。
-
 ## 🎨 颜色主题
 
 目前支持以下配色，后续会增加更多。如果不希望输出颜色，设置环境变量 `NO_COLOR=1` 即可
@@ -519,14 +472,6 @@ __kdwithpager() {
   kd ${@} | less -RF
 }
 alias kd=__kdwithpager
-```
-
-### MacOS 弹出“无法打开”提醒
-
-如果弹出“无法打开，因为 Apple 无法检查是否包含恶意软件”的提示，请执行：
-
-```
-sudo xattr -r -d com.apple.quarantine <kd文件所在路径>
 ```
 
 ### 以 root 用户运行时报“不支持 Root 用户”
