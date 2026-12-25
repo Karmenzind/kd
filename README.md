@@ -435,9 +435,18 @@ fi
 
 ### 通过 systemd 管理 daemon 进程
 
-为避免每次开机后第一次查询都要等待守护进程启动，可以创建 service 文件 `/usr/lib/systemd/user/kd-server.service`，然后执行 `systemctl enable --user kd-server`，daemon 进程将随系统自动启动
+kd 查词时会自动启动守护进程。如果想让它在登录后自动启动，并由 systemd 管理，执行：
 
-内容参考 [kd-server.service](./scripts/kd-server.service)（请检查 service 文件中的 kd 路径是否与实际安装位置一致）
+```bash
+systemctl --user enable --now kd-server
+```
+
+通过 AUR 安装的已自带 service 文件；其他方式安装的，先把 [kd-server.service](./scripts/kd-server.service) 下载到 `~/.config/systemd/user/`（kd 需安装在 `/usr/bin` 或 `/usr/local/bin`）：
+
+```bash
+mkdir -p ~/.config/systemd/user
+curl -fsSL -o ~/.config/systemd/user/kd-server.service https://raw.githubusercontent.com/Karmenzind/kd/main/scripts/kd-server.service
+```
 
 ## 🎨 颜色主题
 

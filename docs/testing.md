@@ -68,7 +68,12 @@ pushed by hand.
    job downloads that run's artifact, creates a draft release and publishes
    it, which creates the tag on the commit that was built.
 4. Edit the release notes on GitHub if needed (they start as the commit
-   subjects since the previous tag), then update the `kd-bin` AUR package.
+   subjects since the previous tag), then update the `kd-bin` AUR package:
+   `pkgver`, and the copies and sha256 sums of `LICENSE` and
+   `scripts/kd-server.service` when they changed. For 0.1.0 the service file
+   did change (no path in `ExecStart`, `Restart=on-failure`), and the license
+   path must become `licenses/kd-bin/`; CI's "Compare kd-bin checksums" step
+   warns about the service file until the PKGBUILD has the new sum.
 
 With `publish` on, the run stops before building when the tag exists, the
 version is not newer than the latest tag, the branch is not `main`, or CI has
@@ -148,6 +153,19 @@ Fakes on Windows are `.bat` files, and only Windows CI exercises them.
 - Windows has no execute bits; `os.Chmod` only toggles read-only.
 - A connection a probe leaves unused may end with `WSAECONNRESET` instead of
   `io.EOF` when the client process exits.
+
+## Checking the systemd service against a real systemd
+
+The unit tests use a fake `systemctl`. To see the real behavior without
+touching your own user manager, units or daemon, run a private user manager
+with its own `XDG_RUNTIME_DIR`, `HOME` and `XDG_CONFIG_HOME`, put the unit in
+that `~/.config/systemd/user/`, and talk to it with `systemctl --user` under
+the same variables. The manager needs a cgroup of its own, so start it in a
+delegated scope of the real one:
+`systemd-run --user --scope -p Delegate=yes env XDG_RUNTIME_DIR=<dir> /usr/lib/systemd/systemd --user`.
+The daemon still uses the fixed port 19707, so nothing else may be listening
+there. systemd looks up a bare `kd` in `/usr/local/bin` and `/usr/bin` only,
+not in the manager's PATH: point `ExecStart` at the built binary for the test.
 
 ## Local Linux verification with colima
 
