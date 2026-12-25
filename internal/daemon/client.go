@@ -19,7 +19,7 @@ func EnsureReady(onStarting ...func()) error {
 		if len(onStarting) > 0 && onStarting[0] != nil {
 			onStarting[0]()
 		}
-		return startDaemonProcess(false)
+		return startDaemonForQuery()
 	}
 	if status.Ping != nil && run.Info.Version != status.Ping.Version {
 		zap.S().Warnf(

@@ -90,6 +90,81 @@ func startDaemonProcess(announce bool) error {
 	return nil
 }
 
+// startDaemonForQuery starts the daemon for a lookup that found none.
+//
+// On Linux the start may go through systemd, and asking systemctl takes
+// longer than a lookup answered from the local cache: done in this process,
+// such a lookup would exit before the daemon was started. So the lookup only
+// spawns `kd --daemon`, which outlives it and does the work (StartDaemonProcess),
+// and waits for the daemon when it turns out to need it.
+func startDaemonForQuery() error {
+	if runtime.GOOS != "linux" {
+		return startDaemonProcess(false)
+	}
+	addr := DefaultAddress()
+	if _, err := PingDaemon(addr); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrDaemonNotRunning) {
+		if errors.Is(err, ErrNotKDDaemon) || errors.Is(err, ErrDaemonNoResponse) {
+			return errors.Join(ErrPortOccupied, err)
+		}
+		return err
+	}
+	exited, err := launchStartHelper()
+	if err != nil {
+		return errors.Join(ErrDaemonInit, err)
+	}
+	// The helper waits for the daemon itself, and a second time when it
+	// falls back from systemd to its own process.
+	timer := time.NewTimer(2*daemonStartTimeout + time.Second)
+	defer timer.Stop()
+	ticker := time.NewTicker(DaemonRetryInterval)
+	defer ticker.Stop()
+	for {
+		_, pingErr := PingDaemon(addr)
+		if pingErr == nil {
+			return nil
+		}
+		if errors.Is(pingErr, ErrNotKDDaemon) || errors.Is(pingErr, ErrProtocolIncompatible) {
+			return errors.Join(ErrPortOccupied, pingErr)
+		}
+		select {
+		case helperErr, ok := <-exited:
+			exited = nil
+			if ok && helperErr != nil {
+				// The helper gave up: no need to wait for the timeout.
+				if _, err := PingDaemon(addr); err == nil {
+					return nil
+				}
+				return errors.Join(ErrDaemonInit, fmt.Errorf("kd --daemon: %w", helperErr), pingErr)
+			}
+		case <-ticker.C:
+		case <-timer.C:
+			return errors.Join(ErrDaemonStartTimeout, pingErr)
+		}
+	}
+}
+
+// launchStartHelper runs `kd --daemon` detached from this process's output.
+// Tests replace it.
+var launchStartHelper daemonLauncher = func() (<-chan error, error) {
+	kdpath, err := pkg.GetExecutablePath()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(kdpath, "--daemon")
+	if err = cmd.Start(); err != nil {
+		zap.S().Errorf("Failed to run kd --daemon: %s", err)
+		return nil, err
+	}
+	exited := make(chan error, 1)
+	go func() {
+		exited <- cmd.Wait()
+		close(exited)
+	}()
+	return exited, nil
+}
+
 type daemonLauncher func() (<-chan error, error)
 
 // Tests replace these to start a stub instead of a kd process and to keep

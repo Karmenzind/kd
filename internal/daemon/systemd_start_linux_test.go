@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Karmenzind/kd/internal/model"
 )
@@ -189,6 +190,85 @@ func TestStartDaemonThroughSystemd(t *testing.T) {
 		isActive := "is-active --user " + SYSTEMD_UNIT_NAME + "\n"
 		if got := systemctlCalls(t, logPath); got != isActive+isActive+isEnabled+start || launches.Load() != 0 {
 			t.Fatalf("systemctl calls = %q, own launches = %d", got, launches.Load())
+		}
+	})
+}
+
+// A lookup that finds no daemon hands the start to `kd --daemon` and does not
+// call systemctl itself: asking systemd takes longer than a lookup answered
+// from the cache, which would exit before the daemon was started.
+func TestEnsureReadyStartsThroughTheHelper(t *testing.T) {
+	t.Run("helper brings the daemon up", func(t *testing.T) {
+		logPath := fakeSystemctl(t, false, "0")
+		t.Setenv("KD_T6_SYSTEMCTL_ENABLED", "enabled")
+		addr := unusedAddress(t)
+		useDaemonPort(t, addr)
+		own := useOwnLauncher(t, addr)
+		var helpers atomic.Int32
+		replaceForTest(t, &launchStartHelper, daemonLauncher(func() (<-chan error, error) {
+			helpers.Add(1)
+			exited := make(chan error, 1)
+			listenAsDaemon(t, addr, systemdPID)
+			close(exited) // the helper exits with status 0 once the daemon is up
+			return exited, nil
+		}))
+		starting := false
+		if err := EnsureReady(func() { starting = true }); err != nil {
+			t.Fatalf("EnsureReady() = %v", err)
+		}
+		if helpers.Load() != 1 || own.Load() != 0 || !starting {
+			t.Fatalf("helper launches = %d, own launches = %d, starting reported = %v", helpers.Load(), own.Load(), starting)
+		}
+		if got := systemctlCalls(t, logPath); got != "" {
+			t.Fatalf("the lookup itself called systemctl: %q", got)
+		}
+	})
+
+	t.Run("helper fails: the error comes at once, not after the timeout", func(t *testing.T) {
+		fakeSystemctl(t, false, "0")
+		replaceForTest(t, &daemonStartTimeout, time.Hour)
+		useDaemonPort(t, unusedAddress(t))
+		replaceForTest(t, &launchStartHelper, daemonLauncher(func() (<-chan error, error) {
+			exited := make(chan error, 1)
+			exited <- errors.New("exit status 1")
+			close(exited)
+			return exited, nil
+		}))
+		done := make(chan error, 1)
+		go func() { done <- EnsureReady() }()
+		select {
+		case err := <-done:
+			if !errors.Is(err, ErrDaemonInit) {
+				t.Fatalf("EnsureReady() = %v, want ErrDaemonInit", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("EnsureReady() kept waiting after the helper failed")
+		}
+	})
+
+	t.Run("helper cannot be started", func(t *testing.T) {
+		fakeSystemctl(t, false, "0")
+		useDaemonPort(t, unusedAddress(t))
+		replaceForTest(t, &launchStartHelper, daemonLauncher(func() (<-chan error, error) {
+			return nil, errors.New("no such file")
+		}))
+		if err := EnsureReady(); !errors.Is(err, ErrDaemonInit) {
+			t.Fatalf("EnsureReady() = %v, want ErrDaemonInit", err)
+		}
+	})
+
+	t.Run("port held by another program: no helper", func(t *testing.T) {
+		fakeSystemctl(t, false, "0")
+		addr, stop := startProtocolStub(t, func(conn net.Conn) { _, _ = conn.Write([]byte("other\n")) })
+		defer stop()
+		useDaemonPort(t, addr)
+		var helpers atomic.Int32
+		replaceForTest(t, &launchStartHelper, daemonLauncher(func() (<-chan error, error) {
+			helpers.Add(1)
+			return nil, nil
+		}))
+		if err := EnsureReady(); !errors.Is(err, ErrPortOccupied) || helpers.Load() != 0 {
+			t.Fatalf("EnsureReady() = %v, helper launches = %d", err, helpers.Load())
 		}
 	})
 }
