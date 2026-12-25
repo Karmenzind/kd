@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -210,6 +211,7 @@ func TestCronUpdateDataZip(t *testing.T) {
 				http.ServeFile(w, r, zipPath)
 			})
 			replaceForTest(t, &dataZipCheckInterval, 10*time.Millisecond)
+			replaceForTest(t, &dataZipRetryDelay, 10*time.Millisecond)
 			ctx, cancel := context.WithCancel(context.Background())
 			var failures atomic.Int32
 			cronLogHook(t, func(message string) {
@@ -289,6 +291,50 @@ func TestCronUpdateDataZip(t *testing.T) {
 	}
 }
 
+// A download that keeps being rejected is fetched again only after a delay
+// that doubles up to a limit, not on every check (every 3 seconds).
+func TestCronUpdateDataZipBacksOff(t *testing.T) {
+	useCronCache(t)
+	zipPath := filepath.Join(t.TempDir(), "download.zip")
+	writeTestZIP(t, zipPath, []zipEntry{{name: "kd_data.db", body: "<html>not found</html>"}})
+	var downloads atomic.Int32
+	routeDataRequests(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ip" {
+			fmt.Fprint(w, `{"country":"CN"}`)
+			return
+		}
+		downloads.Add(1)
+		http.ServeFile(w, r, zipPath)
+	})
+	replaceForTest(t, &dataZipCheckInterval, time.Millisecond)
+	replaceForTest(t, &dataZipRetryDelay, 10*time.Millisecond)
+	replaceForTest(t, &dataZipRetryDelayMax, 40*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	var mu sync.Mutex
+	var delays []string
+	cronLogHook(t, func(message string) {
+		if delay, ok := strings.CutPrefix(message, "Next data zip attempt in "); ok {
+			mu.Lock()
+			delays = append(delays, delay)
+			n := len(delays)
+			mu.Unlock()
+			if n == 4 {
+				cancel()
+			}
+		}
+	})
+	done := launchCron(t, ctx, cancel, func(ctx context.Context) { cronUpdateDataZip(ctx, func() {}) })
+	awaitCron(t, done)
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"10ms", "20ms", "40ms", "40ms"}; !reflect.DeepEqual(delays, want) {
+		t.Fatalf("delays = %v, want %v", delays, want)
+	}
+	if got := downloads.Load(); got != 4 {
+		t.Fatalf("downloads = %d, want one per round", got)
+	}
+}
+
 // When the new database cannot be moved into place, the old one is put back
 // and stays usable (#22).
 func TestApplyTempDBRestoresBackup(t *testing.T) {
@@ -299,7 +345,7 @@ func TestApplyTempDBRestoresBackup(t *testing.T) {
 	}
 	err = applyTempDB(dbPath, dbPath+".missing")
 	// On Windows applyTempDB reopens the database after a failure.
-	t.Cleanup(func() { cache.LiteDB.Close() })
+	t.Cleanup(func() { cache.CloseDB() })
 	if err == nil {
 		t.Fatal("applyTempDB() with a missing temp file succeeded")
 	}

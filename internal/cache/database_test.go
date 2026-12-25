@@ -83,6 +83,50 @@ func TestInitDBOpensDatabaseUnderCacheRoot(t *testing.T) {
 	}
 }
 
+// The daemon closes and reopens the database while its handlers query it
+// (applyTempDB on Windows, after a failed replacement). The race detector
+// fails this test when the swap of LiteDB is not guarded.
+func TestInitDBWhileQuerying(t *testing.T) {
+	originalRoot, originalDB := CACHE_ROOT_PATH, LiteDB
+	CACHE_ROOT_PATH = t.TempDir()
+	t.Cleanup(func() {
+		CloseDB()
+		CACHE_ROOT_PATH, LiteDB = originalRoot, originalDB
+	})
+	if err := InitDB(); err != nil {
+		t.Fatal(err)
+	}
+	if err := setMetaValue("key", "value"); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				getMetaValue("key") // fails while the database is closed
+			}
+		}
+	})
+	for range 20 {
+		if err := CloseDB(); err != nil {
+			t.Error(err)
+		}
+		if err := InitDB(); err != nil {
+			t.Error(err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if got, err := getMetaValue("key"); err != nil || got != "value" {
+		t.Fatalf("getMetaValue() after reopening = %q, %v", got, err)
+	}
+}
+
 func TestCachedRowRoundTripAndReplace(t *testing.T) {
 	useTestDB(t)
 

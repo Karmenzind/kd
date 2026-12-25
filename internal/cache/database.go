@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -14,7 +15,28 @@ import (
 
 var DB_FILENAME = "kd_data.db"
 
+// LiteDB is the open cache database. Code that may run while the daemon
+// reopens it (see InitDB) reads it through currentDB.
 var LiteDB *sql.DB
+
+// liteDBMu guards the LiteDB variable itself, not the database: the daemon
+// closes and reopens the database on Windows while its handlers query it.
+var liteDBMu sync.RWMutex
+
+func currentDB() *sql.DB {
+	liteDBMu.RLock()
+	defer liteDBMu.RUnlock()
+	return LiteDB
+}
+
+// CloseDB closes the database InitDB opened. Queries fail until InitDB runs
+// again.
+func CloseDB() error {
+	if db := currentDB(); db != nil {
+		return db.Close()
+	}
+	return nil
+}
 
 const sqliteDriverName = "sqlite"
 
@@ -62,7 +84,9 @@ func InitDB() error {
 	if err != nil {
 		return err
 	}
+	liteDBMu.Lock()
 	LiteDB = db
+	liteDBMu.Unlock()
 	return nil
 }
 
@@ -74,7 +98,7 @@ func getCachedRow(query string, isEN bool) ([]byte, error) {
 	} else {
 		sql = "SELECT detail, update_time FROM ch WHERE query = ?"
 	}
-	row := LiteDB.QueryRow(sql, query)
+	row := currentDB().QueryRow(sql, query)
 	if row.Err() != nil {
 		zap.S().Warnf("Failed to query %s: %s", query, row.Err())
 		return []byte{}, row.Err()
@@ -140,7 +164,7 @@ func saveCachedRow(query string, isEN bool, detail []byte) error {
 	} else {
 		table = "ch"
 	}
-	tx, err := LiteDB.Begin()
+	tx, err := currentDB().Begin()
 	if err != nil {
 		zap.S().Warnf("Failed to open transaction for %s: %s", query, err)
 		return err
@@ -162,7 +186,7 @@ func saveCachedRow(query string, isEN bool, detail []byte) error {
 // getMetaValue 读取meta表中的配置项，不存在时返回空字符串。
 func getMetaValue(key string) (string, error) {
 	var value string
-	err := LiteDB.QueryRow("SELECT value FROM meta WHERE key = ?", key).Scan(&value)
+	err := currentDB().QueryRow("SELECT value FROM meta WHERE key = ?", key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -174,7 +198,7 @@ func getMetaValue(key string) (string, error) {
 }
 
 func setMetaValue(key string, value string) error {
-	_, err := LiteDB.Exec(
+	_, err := currentDB().Exec(
 		"INSERT OR REPLACE INTO meta (key, value, update_time) VALUES (?, ?, ?)",
 		key, value, time.Now(),
 	)

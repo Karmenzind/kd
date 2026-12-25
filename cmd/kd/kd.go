@@ -502,7 +502,7 @@ func runCLI() error {
 	if err := cache.InitDB(); err != nil {
 		d.EchoFatal("%s", err)
 	}
-	defer cache.LiteDB.Close()
+	defer cache.CloseDB()
 	defer core.WG.Wait()
 
 	command := newCLICommand(cliActions{

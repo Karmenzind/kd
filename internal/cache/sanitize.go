@@ -110,7 +110,7 @@ func sanitizeTable(ctx context.Context, table string) (report SanitizeReport, er
 			return report, err
 		}
 
-		rows, queryErr := LiteDB.QueryContext(ctx, selectSQL, cursor, sanitizeBatchSize)
+		rows, queryErr := currentDB().QueryContext(ctx, selectSQL, cursor, sanitizeBatchSize)
 		if queryErr != nil {
 			zap.S().Warnf("Failed to scan table %s: %s", table, queryErr)
 			return report, queryErr
@@ -207,7 +207,7 @@ func sanitizeDetail(table string, detail []byte) ([]byte, bool) {
 // 就跳过它，以免用清洗过的旧内容覆盖刚拿到的新结果。
 // 返回实际写入的行数。
 func applySanitized(ctx context.Context, table string, rows []sanitizedRow) (int, error) {
-	tx, err := LiteDB.BeginTx(ctx, nil)
+	tx, err := currentDB().BeginTx(ctx, nil)
 	if err != nil {
 		zap.S().Warnf("Failed to open transaction for sanitizing %s: %s", table, err)
 		return 0, err
@@ -256,7 +256,7 @@ func misescaped(query string) bool {
 func purgeMisescapedQueries(ctx context.Context) (int, error) {
 	removed := 0
 	for _, table := range []string{"en", "ch"} {
-		result, err := LiteDB.ExecContext(ctx,
+		result, err := currentDB().ExecContext(ctx,
 			fmt.Sprintf("DELETE FROM %s WHERE instr(query, ?) > 0 OR instr(query, ?) > 0", table), "'", "&")
 		if err != nil {
 			zap.S().Warnf("Failed to purge misescaped rows of %s: %s", table, err)

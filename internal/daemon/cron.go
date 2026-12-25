@@ -25,7 +25,13 @@ const (
 )
 
 var (
-	dataZipCheckInterval    = 3 * time.Second
+	dataZipCheckInterval = 3 * time.Second
+	// After a failed round (download, invalid data or replacement) the next
+	// one waits dataZipRetryDelay, doubled after every failure up to
+	// dataZipRetryDelayMax, so a file the server keeps getting wrong is not
+	// downloaded over and over.
+	dataZipRetryDelay       = time.Minute
+	dataZipRetryDelayMax    = 6 * time.Hour
 	daemonJSONCheckInterval = 5 * time.Minute
 	spamCleanupInterval     = 600 * time.Second
 	updateCheckInterval     = 12 * time.Hour
@@ -137,6 +143,19 @@ func getZipDownloadUrl() string {
 func cronUpdateDataZip(ctx context.Context, shutdown func()) {
 	ticker := time.NewTicker(dataZipCheckInterval)
 	defer ticker.Stop()
+	retryDelay := dataZipRetryDelay
+	// backOff waits before the round after a failed one, and reports whether
+	// the daemon is still running.
+	backOff := func() bool {
+		zap.S().Infof("Next data zip attempt in %s", retryDelay)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(retryDelay):
+		}
+		retryDelay = min(retryDelay*2, dataZipRetryDelayMax)
+		return true
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -168,7 +187,7 @@ func cronUpdateDataZip(ctx context.Context, shutdown func()) {
 			if pkg.IsPathExists(zipPath) {
 				// Reuse it: decompressing checks the archive's CRCs, and
 				// ValidateDB checks the database, before anything is replaced.
-				// A bad one is removed, so the next round downloads again.
+				// A bad one is removed, so a later round downloads again.
 				zap.S().Infof("Found zip file: %s", zipPath)
 				need2Dl = false
 			} else {
@@ -184,6 +203,9 @@ func cronUpdateDataZip(ctx context.Context, shutdown func()) {
 			zap.S().Infof("Download url: %s", dlUrl)
 			if err = downloadDataZip(dlUrl, zipPath); err != nil {
 				zap.S().Warnf("Failed to download zip file: %s", err)
+				if !backOff() {
+					return
+				}
 				continue
 			}
 		}
@@ -195,12 +217,18 @@ func cronUpdateDataZip(ctx context.Context, shutdown func()) {
 			// The current database stays untouched.
 			zap.S().Warnf("Failed: %s. Current invalid file will be removed.", err)
 			removeInvalidDownload(zipPath, tempDBPath)
+			if !backOff() {
+				return
+			}
 			continue
 		}
 
 		err = applyTempDB(dbPath, tempDBPath)
 		if err != nil {
 			zap.S().Warnf("Failed: %s", err)
+			if !backOff() {
+				return
+			}
 			continue
 		}
 
@@ -288,7 +316,7 @@ func applyTempDB(dbPath, tempDBPath string) (err error) {
 	if runtime.GOOS == "windows" {
 		// Windows cannot rename an open file. Reopen the database if the
 		// replacement fails, so the daemon keeps serving the old one.
-		cache.LiteDB.Close()
+		cache.CloseDB()
 		defer func() {
 			if err != nil {
 				if errOpen := cache.InitDB(); errOpen != nil {
