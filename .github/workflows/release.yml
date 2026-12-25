@@ -1,0 +1,187 @@
+name: Release
+
+# Run by hand from the Actions page ("Run workflow"). Pushing a tag does not
+# release: the workflow creates the tag itself, and only when everything else
+# has passed, because installed kd binaries take a new tag as a new version
+# (see AGENTS.md, Versions).
+#
+# - publish off (default): a dry run. Tests, builds and smoke-tests the
+#   binaries and keeps them as a workflow artifact for 7 days.
+# - publish on: the same, then creates the tag and the GitHub release from
+#   exactly those binaries. Only from main.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, as vX.Y.Z (for example v0.1.0)
+        required: true
+        type: string
+      publish:
+        description: Create the tag and publish the release (off = dry run)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  PUBLISH: ${{ inputs.publish }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      # kd compares versions as vX.Y.Z (older clients included), and the
+      # version becomes the tag and what every release binary reports.
+      - name: Check the version format
+        run: |
+          [[ $VERSION =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+            echo "::error::version '$VERSION' is not vX.Y.Z"
+            exit 1
+          }
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # All history and tags, for the checks below and the release notes.
+          fetch-depth: 0
+
+      - name: Check that the version can be released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A dry run only warns, so an existing version can be rebuilt to
+          # look at the binaries.
+          problem() {
+            if [ "$PUBLISH" = true ]; then
+              echo "::error::$1"
+              exit 1
+            fi
+            echo "::warning::$1 (ignored in a dry run)"
+          }
+          latest=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+          echo "Latest tag: ${latest:-none}"
+          if git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            problem "tag $VERSION already exists"
+          elif [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            problem "$VERSION is not newer than the latest tag $latest"
+          fi
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            problem "releases are made from main, not $GITHUB_REF_NAME"
+          fi
+          # The release job tests on Linux only; macOS and Windows are covered
+          # by CI, which must have passed for this commit.
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          if [ "$passed" = 0 ]; then
+            problem "CI has not passed for $GITHUB_SHA"
+          fi
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          check-latest: true
+          # Release binaries are built from scratch.
+          cache: false
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -count=1 ./...
+
+      - name: Build all targets
+        env:
+          KD_VERSION: ${{ inputs.version }}
+        run: bash scripts/build.sh --all
+
+      # Installed kd binaries of every version download these names from
+      # releases/latest/download/, so the set must stay exactly this.
+      - name: Check the artifacts
+        run: |
+          want="kd_linux_amd64 kd_linux_arm64 kd_macos_amd64 kd_macos_arm64 kd_windows_amd64.exe"
+          got=$(cd build && echo *)
+          [ "$got" = "$want" ] || {
+            echo "::error::build/ holds '$got', want '$want'"
+            exit 1
+          }
+          for name in $want; do
+            test -s "build/$name"
+          done
+          reported=$(build/kd_linux_amd64 --version)
+          echo "$reported"
+          [ "$reported" = "kd version $VERSION" ] || {
+            echo "::error::kd_linux_amd64 reports '$reported', want 'kd version $VERSION'"
+            exit 1
+          }
+
+      - name: Collect the release files
+        run: |
+          mkdir -p out/assets
+          cp build/* out/assets/
+          (cd out/assets && sha256sum kd_* > sha256sums.txt && cat sha256sums.txt)
+          previous=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | grep -vFx "$VERSION" | head -n 1)
+          {
+            echo "请执行 \`kd --update\` 更新到最新版本"
+            echo
+            echo "## 📦 Updates"
+            echo
+            git log --no-merges --pretty='- %s' ${previous:+"$previous..HEAD"}
+          } > out/notes.md
+          cat out/notes.md
+
+      - name: Save the release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: kd-${{ inputs.version }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # Publishes exactly what `build` saved. The release starts as a draft, which
+  # users and installed kd binaries cannot see and which has no tag yet;
+  # publishing it creates the tag. A failure before that leaves no tag behind.
+  publish:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch the release files
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name "kd-$VERSION" --dir out
+          (cd out/assets && sha256sum -c sha256sums.txt)
+
+      - name: Create the draft release
+        run: |
+          # A draft left by a failed earlier run is replaced; a published
+          # release is never touched.
+          if draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null); then
+            [ "$draft" = true ] || {
+              echo "::error::release $VERSION is already published"
+              exit 1
+            }
+            gh release delete "$VERSION" --yes
+          fi
+          gh release create "$VERSION" out/assets/* --draft --target "$GITHUB_SHA" --title "$VERSION" --notes-file out/notes.md
+
+      - name: Publish the release and create the tag
+        run: gh release edit "$VERSION" --draft=false --latest

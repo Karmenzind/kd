@@ -53,6 +53,39 @@ so this is what compiles their macOS and Windows code.
 Unit tests never reach the network; CI only downloads Go, pacman packages and
 the AUR repository. `e2e/` needs the real Youdao service and is run by hand.
 
+## Releasing (`.github/workflows/release.yml`)
+
+A release is one manual run of the `Release` workflow; nothing is tagged or
+pushed by hand.
+
+1. Make sure CI is green for the commit on `main` to release.
+2. Dry run: Actions → Release → Run workflow, branch `main`, the version as
+   `vX.Y.Z`, `publish` off. It checks the version, runs `go vet` and the tests,
+   builds every target with that version, checks the artifact names and that
+   `kd_linux_amd64 --version` reports the version, and saves the binaries,
+   `sha256sums.txt` and the release notes as the artifact `kd-vX.Y.Z` (7 days).
+3. Release: run it again with `publish` on. After the same steps the `publish`
+   job downloads that run's artifact, creates a draft release and publishes
+   it, which creates the tag on the commit that was built.
+4. Edit the release notes on GitHub if needed (they start as the commit
+   subjects since the previous tag), then update the `kd-bin` AUR package.
+
+With `publish` on, the run stops before building when the tag exists, the
+version is not newer than the latest tag, the branch is not `main`, or CI has
+not passed for the commit; a dry run only warns about these.
+
+Why the tag comes last: installed kd binaries of every version read the newest
+tag from the GitHub API and download `releases/latest/download/kd_<os>_<arch>`.
+A tag without a published release would tell them there is an update and hand
+them the previous release again. A draft release is invisible to them and has
+no tag, so a run that fails leaves at most a draft, which the next run for the
+same version replaces. Artifact names and that download address must not
+change.
+
+The workflow uses GitHub's own actions and the `gh` CLI only. The parts that
+need the GitHub API (the CI check, the draft, publishing) cannot be run
+locally; everything else can, by running the steps' scripts in a clone.
+
 ## Coverage
 
 - Method: the `ubuntu` command above, then drop `/cmd/ttstest/` lines and read
