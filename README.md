@@ -24,6 +24,7 @@ kd 专注于简洁、高效、丝滑的查询功能，不会发展成集成式�
 * [:ballot_box_with_check: 特性](#ballot_box_with_check-特性)
 * [🚀 安装和升级](#-安装和升级)
     * [Linux/MacOS](#linuxmacos)
+        * [MacOS](#macos)
         * [ArchLinux](#archlinux)
     * [Windows](#windows)
     * [其他平台](#其他平台)
@@ -96,7 +97,7 @@ kd 专注于简洁、高效、丝滑的查询功能，不会发展成集成式�
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Karmenzind/kd/master/scripts/install.sh)"
 ```
 
-> 如果 raw.githubusercontent.com 被屏蔽，改用 `git clone https://github.com/Karmenzind/kd && bash kd/install.sh`
+> 如果 raw.githubusercontent.com 被屏蔽，改用 `git clone https://github.com/Karmenzind/kd && bash kd/scripts/install.sh`
 
 <details><summary>或者按照平台/架构复制命令（🖱️ 点击展开）</summary><pre>
 ```bash
@@ -111,6 +112,10 @@ sudo sh -c 'curl --create-dirs -L -o /usr/bin/kd https://github.com/Karmenzind/k
 sudo sh -c 'curl --create-dirs -L -o /usr/bin/kd https://github.com/Karmenzind/kd/releases/latest/download/kd_linux_arm64 && chmod +x /usr/bin/kd'
 ```
 </pre></details>
+
+#### MacOS
+
+MacOS 推荐通过 [Homebrew](https://github.com/Karmenzind/homebrew-tap) 安装/更新：`brew install karmenzind/tap/kd`
 
 #### ArchLinux
 
