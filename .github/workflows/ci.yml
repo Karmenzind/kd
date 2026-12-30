@@ -267,8 +267,13 @@ jobs:
           pkgver=$(sed -n 's/^pkgver=//p' PKGBUILD)
           [ -n "$pkgver" ] || { echo "::error::pkgver not found in PKGBUILD"; exit 1; }
           as-builder cp "$KD_BIN" "kd-${pkgver}"
-          as-builder sed -i "s|^source_x86_64=.*|source_x86_64=(\"kd-${pkgver}\")|" PKGBUILD
+          # The PKGBUILD pins the release binary's sum, so replace it as well.
+          sum=$(sha256sum "kd-${pkgver}" | cut -d' ' -f1)
+          as-builder sed -i \
+            -e "s|^source_x86_64=.*|source_x86_64=(\"kd-${pkgver}\")|" \
+            -e "s|^sha256sums_x86_64=.*|sha256sums_x86_64=('${sum}')|" PKGBUILD
           grep -Fx "source_x86_64=(\"kd-${pkgver}\")" PKGBUILD
+          grep -Fx "sha256sums_x86_64=('${sum}')" PKGBUILD
           as-builder makepkg -f
           pkg=$(ls "kd-bin-${pkgver}"-*.pkg.tar.*)
           echo "KD_PKG=$PWD/$pkg" >> "$GITHUB_ENV"
